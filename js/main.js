@@ -1,5 +1,6 @@
 import { h } from './ui/dom.js';
 import * as V from './ui/screens.js';
+import { play, HOW } from './ui/mini.js';
 import * as G from './engine/game.js';
 import { earned, ACHIEVEMENTS, DARE } from './engine/ending.js';
 import { exportText, importText, makeStore, SLOTS } from './engine/save.js';
@@ -29,15 +30,16 @@ const app = {
   act(id) {
     const r = G.perform(this.life, id); if (!r) return;
     if (r.text) toast(r.text, r.deltas, r.tone);
-    this.after();
+    this.after(false, r);
   },
   nextYear() { if (!G.ageUp(this.life)) return this.next(); if (!wide.matches) this.sheetOpen = false; this.grew = true; this.after(true); },
-  after(year = false) { this.award(); this.save(); if (this.life.dead && this.screen === 'game') { this.finish(); return; } this.render(); clearTimeout(waiting); if (year && moving()) waiting = setTimeout(() => this.next(), 480); else this.next(); },
-  award() {
-    const e = earned(this.life), p = this.profile, fresh = e.achievements.filter((a) => !p.achievements[a]);
+  after(year = false, r = null) { this.award(r); this.save(); if (this.life.dead && this.screen === 'game') { this.finish(); return; } this.render(); clearTimeout(waiting); if (year && moving()) waiting = setTimeout(() => this.next(), 480); else this.next(); },
+  award(r = null) {
+    const news = r?.goals?.length ? ['Goal done: ' + r.goals.join(', ')] : [], e = earned(this.life), p = this.profile, fresh = e.achievements.filter((a) => !p.achievements[a]);
     for (const a of fresh) p.achievements[a] = 1;
-    if (fresh.length) badge('Achievement: ' + fresh.map((a) => ACHIEVEMENTS.find((x) => x.id === a).name).join(', '));
-    if (e.dare && !this.life.flags.dareDone) { this.life.flags.dareDone = true; p.dares[e.dare] = (p.dares[e.dare] || 0) + 1; badge('Dare complete: ' + DARE[e.dare].name); }
+    if (fresh.length) news.push('Achievement: ' + fresh.map((a) => ACHIEVEMENTS.find((x) => x.id === a).name).join(', '));
+    if (e.dare && !this.life.flags.dareDone) { this.life.flags.dareDone = true; p.dares[e.dare] = (p.dares[e.dare] || 0) + 1; news.push('Dare complete: ' + DARE[e.dare].name); }
+    if (news.length) badge(news.join('. '));
     if (fresh.length || e.dare) this.saveProfile();
   },
   finish() {
@@ -52,12 +54,22 @@ const app = {
     const s = this.life; clearTimeout(waiting); if (!s || this.screen !== 'game') return;
     if (s.escape) return showEscape(s);
     const v = G.view(s); if (!v) { closeModal(); return; }
-    openModal(v.title, [h('p', { class: 'ptext' }, v.text), h('div', { class: 'choices' }, v.choices.map((c, i) => h('button', { type: 'button', class: 'choice', disabled: !c.ok, onclick: () => { const r = G.choose(s, i); if (r) { this.award(); this.save(); this.render(); this.showResult(r); } } }, h('span', {}, c.label), c.ok ? (c.odds != null && this.profile.settings.odds) || c.cost ? h('small', {}, [c.cost ? G.money(s, c.cost) : null, c.odds != null && this.profile.settings.odds ? `${c.odds}% good` : null].filter(Boolean).join(', ')) : null : h('small', {}, c.why))))]);
+    openModal(v.title, [h('p', { class: 'ptext' }, v.text), h('div', { class: 'choices' }, v.choices.map((c, i) => h('button', { type: 'button', class: 'choice', disabled: !c.ok, onclick: () => c.mini ? this.mini(v, i) : this.settle(G.choose(s, i)) }, h('span', {}, c.label, c.mini ? h('em', { class: 'mg-tag' }, 'Mini-game') : null), c.ok ? (c.odds != null && this.profile.settings.odds) || c.cost ? h('small', {}, [c.cost ? G.money(s, c.cost) : null, c.odds != null && this.profile.settings.odds ? `${c.odds}% good` : null].filter(Boolean).join(', ')) : null : h('small', {}, c.why))))]);
   },
+  settle(r) { if (r) { this.award(r); this.save(); this.render(); this.showResult(r); } },
+  // A mini-game first, then the same result as any other choice. Skipping it uses the plain odds.
+  mini(v, i) {
+    const s = this.life, [name, how] = HOW[v.mini.type];
+    openModal(name, [h('p', { class: 'ptext' }, how), h('p', { class: 'hint' }, `For: ${v.choices[i].label}`), h('div', { class: 'row end' }, V.btn('Skip, just try it', () => this.settle(G.choose(s, i))), V.btn('Start', () => {
+      const box = play(v.mini, (score) => this.settle(G.chooseMini(s, i, score))); openModal(name, [h('p', { class: 'ptext' }, how), box]);
+    }, 'primary'))]);
+    modal.querySelector('.primary').focus();
+  },
+  openGoals() { this.openTab('me'); this.openKey = 'me:goals'; this.render(true); },
   showResult(r) {
     const s = this.life, kids = [h('p', { class: 'ptext' }, r.text), deltas(r.deltas)];
     const go = V.btn('Continue', () => { s.undo = null; s.result = null; closeModal(); if (s.dead) this.finish(); else { this.save(); this.render(); this.next(); } }, 'primary');
-    const again = G.canReroll(s) ? V.btn(`Try your luck again (${s.luck} left)`, () => { const n = G.reroll(s); this.award(); this.save(); this.render(); this.showResult(n); }, 'luck') : null;
+    const again = G.canReroll(s) ? V.btn(`Try your luck again (${s.luck} left)`, () => { const n = G.reroll(s); this.award(n); this.save(); this.render(); this.showResult(n); }, 'luck') : null;
     openModal(r.title, [...kids, h('div', { class: 'row end' }, again, go)], r.tone < 0 ? 'bad' : 'good'); go.focus();
   },
 

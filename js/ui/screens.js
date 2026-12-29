@@ -3,7 +3,7 @@ import { portrait } from './portrait.js';
 import { COUNTRIES, COUNTRY } from '../data/countries.js';
 import { CONDITION } from '../data/conditions.js';
 import { ACHIEVEMENTS, DARES, DARE, EPITAPHS, EPITAPH } from '../engine/ending.js';
-import { chapter, heirs, jobTitle, money, netWorth, living } from '../engine/game.js';
+import { chapter, goalProgress, heirs, jobTitle, money, netWorth, living } from '../engine/game.js';
 import { jobOf } from '../engine/people.js';
 import { cap, relName } from '../engine/util.js';
 import { eduText, STAGE } from '../engine/school.js';
@@ -108,13 +108,15 @@ export function head(app, was) {
   return h('section', { class: 'who', 'aria-label': 'You' }, h('div', { class: 'me', style: { '--ring': ringColour(s.stats.joy) } }, face(s, `${s.first}, ${chapter(s.age).toLowerCase()}`)),
     h('div', { class: 'id' }, h('h1', {}, `${s.first} ${s.last}`), h('p', { class: 'now' }, h('b', { class: 'agenow' }, `Age ${s.age}`), h('span', {}, now)), h('p', { class: 'place' }, `${s.city}, ${COUNTRY[s.country].name}`)),
     h('button', { type: 'button', class: 'mebtn t-me', 'data-id': 'me', onclick: () => app.openTab('me') }, icon('me'), h('span', {}, 'Me')),
-    h('div', { class: 'tokens' }, h('span', { class: 'cash' + (s.money < 0 ? ' neg' : '') }, h('small', {}, 'Cash '), h('b', {}, money(s, s.money)), float(d, (d > 0 ? '+' : '') + money(s, d))), h('span', {}, h('b', {}, s.days), s.days === 1 ? ' free day' : ' free days'), h('span', {}, h('b', {}, s.luck), ' luck')));
+    h('div', { class: 'tokens' }, h('span', { class: 'cash' + (s.money < 0 ? ' neg' : '') }, h('small', {}, 'Cash '), h('b', {}, money(s, s.money)), float(d, (d > 0 ? '+' : '') + money(s, d))), h('span', {}, h('b', {}, s.days), s.days === 1 ? ' free day' : ' free days'), h('span', {}, h('b', {}, s.luck), ' luck'), h('button', { type: 'button', class: 'goalbtn', 'data-id': 'goals', onclick: () => app.openGoals() }, 'Goals')));
 }
 export const statBars = (s, was) => h('section', { class: 'stats', 'aria-label': 'How you are' }, STATS.map(([k, l]) => bar(l, s.stats[k], was ? was[k] : undefined)));
 export function details(app) {
   const s = app.life, row = (k, v) => v == null || v === '' ? null : h('div', {}, h('dt', {}, k), h('dd', {}, v)), x = s.special;
   const career = !x ? null : x.type === 'actor' ? `${x.credits} credits, ${x.awards} awards` : x.type === 'musician' ? `${x.albums} albums, best chart place ${x.best || 'none yet'}` : x.type === 'athlete' ? `${TIERS[x.tier]}, form ${Math.round(x.form)}, ${x.trophies} trophies` : x.type === 'creator' ? `${subsText(x.subs)} followers, tiredness ${Math.round(x.fatigue)}` : x.type === 'politician' ? `Approval ${Math.round(x.approval)}%` : `${x.name}: ${money(s, x.cash)} in the bank, ${x.staff} staff, quality ${x.quality}, brand ${Math.round(x.brand)}, last year ${money(s, x.last)}`;
+  const goals = goalProgress(s), left = goals.filter((g) => !g.done).length;
   return h('div', { class: 'details' },
+    goals.length ? drop(app, 'me:goals', 'Goals', left ? `${left} to do` : 'All done', h('ul', { class: 'goals' }, goals.map((g) => h('li', { class: g.done ? 'done' : '' }, h('strong', {}, g.name, g.kind === 'dare' ? h('em', {}, 'Dare') : null), h('small', {}, g.desc), h('ul', {}, g.steps.map((t) => h('li', { class: t.done ? 'done' : '' }, h('i', { 'aria-hidden': 'true' }, t.done ? '✓' : ''), h('span', {}, t.text, t.done ? h('span', { class: 'sr' }, ' (done)') : null)))), g.reward ? h('small', { class: 'rew' }, `Reward: ${typeof g.reward === 'string' ? g.reward : ''}`) : null))), 'hot') : null,
     drop(app, 'me:life', 'Life so far', '', h('dl', {}, row('Chapter', chapter(s.age)), row('Net worth', money(s, netWorth(s))), s.savings ? row('Savings', money(s, s.savings)) : null, row('Education', eduText(s)), s.school ? row('Grades', Math.round(s.school.grades)) : null, s.school ? row('Popularity', Math.round(s.school.pop)) : null, s.job ? row('Pay', `${money(s, s.job.pay)} a year`) : null, s.job ? row('Performance', Math.round(s.job.perf)) : null, row('Career', career), s.pension ? row('Pension', `${money(s, s.pension)} a year`) : null, s.fame >= 1 ? row('Fame', Math.round(s.fame)) : null)),
     drop(app, 'me:body', 'Skills, health and record', '', h('dl', {}, row('Skills', `Acting ${Math.round(s.skills.acting)}, music ${Math.round(s.skills.music)}, sport ${Math.round(s.skills.sport)}`), s.conditions.length ? row('Living with', s.conditions.map((c) => CONDITION[c.id].name).join(', ')) : null, s.record.length ? row('Record', s.record.map((r) => r.charge).join(', ')) : null, s.flags.fugitive ? row('Status', 'Wanted by the police') : null, s.prison ? row('Sentence', `${s.prison.served} of ${s.prison.years} years served, conduct ${Math.round(s.prison.conduct)}`) : null, s.challenge ? row('Dare', `${DARE[s.challenge].name}: ${DARE[s.challenge].desc}`) : null)),
     s.bill.length ? drop(app, 'me:bill', 'Last year in money', '', h('dl', {}, s.bill.map((b) => row(b.label, money(s, b.amount))))) : null,
