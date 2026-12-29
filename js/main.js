@@ -3,7 +3,6 @@ import * as V from './ui/screens.js';
 import * as G from './engine/game.js';
 import { earned, ACHIEVEMENTS, DARE } from './engine/ending.js';
 import { exportText, importText, makeStore, SLOTS } from './engine/save.js';
-import { hashSeed } from './engine/rng.js';
 
 const memory = () => { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; }, removeItem: (k) => { delete m[k]; } }; };
 let storage; try { storage = window.localStorage; storage.getItem('x'); } catch { storage = memory(); }
@@ -11,14 +10,17 @@ let storage; try { storage = window.localStorage; storage.getItem('x'); } catch 
 const root = document.getElementById('app'), modal = document.getElementById('modal'), toastBox = document.getElementById('toast');
 const wide = window.matchMedia('(min-width: 960px)');
 const app = {
-  store: makeStore(storage), profile: null, life: null, slot: null, screen: 'home', arg: null, tab: 'path', sheetOpen: false, person: null, open: {}, warned: false,
+  store: makeStore(storage), profile: null, life: null, slot: null, screen: 'home', arg: null, tab: 'path', sheetOpen: false, person: null, openKey: null, was: null, warned: false,
 
-  go(screen, arg = null) { this.screen = screen; this.arg = arg; this.sheetOpen = false; if (screen === 'home') this.life = null; closeModal(); clearTimeout(timer); toastBox.className = ''; this.render(true); root.focus({ preventScroll: true }); window.scrollTo(0, 0); },
+  go(screen, arg = null) { this.screen = screen; this.arg = arg; this.sheetOpen = false; this.openKey = null; this.was = null; clearTimeout(waiting); if (screen === 'home') this.life = null; closeModal(); clearTimeout(timer); toastBox.className = ''; this.render(true); root.focus({ preventScroll: true }); },
   load(i) { const s = this.store.loadLife(i); if (!s) return this.go('home'); this.life = s; this.slot = i; this.store.setCurrent(i); this.person = null; this.tab = s.age < 5 ? 'do' : 'path'; if (s.dead) return this.finish(); this.go('game'); this.next(); },
   start(slot, o) {
-    const seed = o.seed ? hashSeed(o.seed) : crypto.getRandomValues(new Int32Array(1))[0];
-    this.life = G.newLife({ ...o, seed }); this.slot = slot ?? this.freeSlot() ?? 0; this.store.setCurrent(this.slot); this.person = null; this.tab = 'do'; this.save(); this.go('game');
+    const to = slot ?? this.freeSlot(); if (to == null) return this.full();
+    this.life = o.v ? o : G.newLife({ ...o, seed: seed() }); this.slot = to; this.store.setCurrent(this.slot); this.person = null; this.tab = 'do'; this.save(); this.go('game');
   },
+  roll: () => G.newLife({ seed: seed() }),
+  quick(slot = null) { this.start(slot, this.roll()); },
+  full() { openModal('All five lives are taken', [h('p', { class: 'ptext' }, 'Delete one of your saved lives to make room for a new one.'), h('div', { class: 'row end' }, V.btn('OK', () => { closeModal(); if (this.screen !== 'home') this.go('home'); }, 'primary'))], '', true); },
   freeSlot() { for (let i = 0; i < SLOTS; i++) if (!this.store.loadLife(i)) return i; return null; },
   save() { if (this.life && !this.store.saveLife(this.slot, this.life) && !this.warned) { this.warned = true; toast('This browser is not saving the game. Export a file from Settings to keep it.', [], -1); } },
   saveProfile() { this.store.saveProfile(this.profile); },
@@ -29,8 +31,8 @@ const app = {
     if (r.text) toast(r.text, r.deltas, r.tone);
     this.after();
   },
-  nextYear() { if (!G.ageUp(this.life)) return; if (!wide.matches) this.sheetOpen = false; this.after(); if (!this.life.dead) document.querySelector('.center')?.scrollTo(0, 0); },
-  after() { this.award(); this.save(); if (this.life.dead && this.screen === 'game') { this.finish(); return; } this.render(); this.next(); },
+  nextYear() { if (!G.ageUp(this.life)) return this.next(); if (!wide.matches) this.sheetOpen = false; this.grew = true; this.after(true); },
+  after(year = false) { this.award(); this.save(); if (this.life.dead && this.screen === 'game') { this.finish(); return; } this.render(); clearTimeout(waiting); if (year && moving()) waiting = setTimeout(() => this.next(), 480); else this.next(); },
   award() {
     const e = earned(this.life), p = this.profile, fresh = e.achievements.filter((a) => !p.achievements[a]);
     for (const a of fresh) p.achievements[a] = 1;
@@ -47,7 +49,7 @@ const app = {
 
   // Shows whatever decision is waiting.
   next() {
-    const s = this.life; if (!s || this.screen !== 'game') return;
+    const s = this.life; clearTimeout(waiting); if (!s || this.screen !== 'game') return;
     if (s.escape) return showEscape(s);
     const v = G.view(s); if (!v) { closeModal(); return; }
     openModal(v.title, [h('p', { class: 'ptext' }, v.text), h('div', { class: 'choices' }, v.choices.map((c, i) => h('button', { type: 'button', class: 'choice', disabled: !c.ok, onclick: () => { const r = G.choose(s, i); if (r) { this.award(); this.save(); this.render(); this.showResult(r); } } }, h('span', {}, c.label), c.ok ? (c.odds != null && this.profile.settings.odds) || c.cost ? h('small', {}, [c.cost ? G.money(s, c.cost) : null, c.odds != null && this.profile.settings.odds ? `${c.odds}% good` : null].filter(Boolean).join(', ')) : null : h('small', {}, c.why))))]);
@@ -59,13 +61,12 @@ const app = {
     openModal(r.title, [...kids, h('div', { class: 'row end' }, again, go)], r.tone < 0 ? 'bad' : 'good'); go.focus();
   },
 
-  openTab(id) { const same = this.tab === id && this.sheetOpen; this.tab = id; this.person = null; this.sheetOpen = !same; this.render(true); if (this.sheetOpen && !wide.matches) document.querySelector('.panel')?.focus(); },
-  closeSheet() { const t = this.tab; this.sheetOpen = false; this.render(); document.querySelector('.t-' + t)?.focus(); },
+  openTab(id) { unbadge(); this.tab = id; this.person = null; this.openKey = null; this.sheetOpen = !wide.matches; this.render(true); if (this.sheetOpen) document.querySelector('.panel')?.focus(); },
+  closeSheet() { const t = this.tab; this.sheetOpen = false; this.openKey = null; this.render(); document.querySelector('.t-' + t)?.focus(); },
   confirm(title, text, yes, run) { openModal(title, [h('p', { class: 'ptext' }, text), h('div', { class: 'row end' }, V.btn('Cancel', closeModal), V.btn(yes, () => { closeModal(); run(); }, 'danger'))], '', true); },
   help() {
-    openModal('How to play', [h('div', { class: 'help' }, h('p', {}, 'You are born, and then it is up to you. Spend your free days on people, school, work and activities, then press "Next year".'), h('p', {}, 'Every year adds a ring to your tree. Blue rings are sad years and gold rings are happy ones.'), h('p', {}, 'Luck is special: when a risky choice goes badly, you can spend one luck to roll again. You start with three and get one more every ten years.'), h('p', {}, 'When a life ends you get an epitaph. If you have children, you can carry on as one of them.'), h('p', {}, 'The game touches on illness, addiction, crime and loss. Romance is for adults, apart from innocent school crushes. If any of it feels close to home, talking to somebody you trust can help.')), h('div', { class: 'row end' }, V.btn('Got it', closeModal, 'primary'))], '', true);
+    openModal('How to play', [h('div', { class: 'help' }, h('p', {}, 'You are born, and then it is up to you. Spend your free days on people, school, work and activities, then press the round Age button to grow a year older.'), h('p', {}, 'The buttons beside Age open school or work, people, activities and money. Me, at the top, has your details, settings and the main menu.'), h('p', {}, 'Every year adds a ring to your tree. Blue rings are sad years and gold rings are happy ones.'), h('p', {}, 'Luck is special: when a risky choice goes badly, you can spend one luck to roll again. You start with three and get one more every ten years.'), h('p', {}, 'When a life ends you get an epitaph. If you have children, you can carry on as one of them.'), h('p', {}, 'The game touches on illness, addiction, crime and loss. Romance is for adults, apart from innocent school crushes. If any of it feels close to home, talking to somebody you trust can help.')), h('div', { class: 'row end' }, V.btn('Got it', closeModal, 'primary'))], '', true);
   },
-  showLog() { openModal('The whole story', [h('div', { class: 'scroll' }, V.logView(this.life, 200)), h('div', { class: 'row end' }, V.btn('Close', closeModal, 'primary'))], '', true); },
 
   exportFile() {
     const s = this.life, a = h('a', { href: URL.createObjectURL(new Blob([exportText(s, this.profile)], { type: 'application/json' })), download: `gameoflyfe-${s ? s.first.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'life' : 'collection'}.json` });
@@ -83,24 +84,31 @@ const app = {
 
   render(reset = false) {
     if (this.screen !== 'game') { root.className = 'screen'; root.replaceChildren(V[this.screen](this, this.arg)); return; }
-    const s = this.life, old = root.querySelector('.panel'), top = reset || !old ? 0 : old.scrollTop, focus = document.activeElement?.dataset?.id;
-    const panel = h('section', { class: 'panel', tabindex: '-1', 'aria-label': V.tabName(s, this.tab) }, h('button', { type: 'button', class: 'btn quiet close', onclick: () => this.closeSheet() }, 'Close'), V.panel(this, G.actions(s)));
-    const year = h('button', { type: 'button', class: 'year', onclick: () => this.nextYear() }, h('strong', {}, 'Next year'), h('small', {}, `Turn ${s.age + 1}`));
-    root.className = 'game' + (this.sheetOpen ? ' sheet' : '');
-    root.replaceChildren(
-      h('div', { class: 'side' }, V.sheet(s), V.statBars(s), h('div', { class: 'tokens' }, h('span', {}, h('b', {}, s.days), ' free days'), h('span', {}, h('b', {}, s.luck), ' luck')), h('div', { class: 'deskonly' }, V.details(this))),
-      h('main', { class: 'center' }, V.logView(s)),
-      h('button', { type: 'button', class: 'shade', tabindex: '-1', 'aria-hidden': 'true', onclick: () => this.closeSheet() }),
-      panel, h('footer', { class: 'dock' }, V.tabBar(this), year));
-    panel.scrollTop = top;
-    if (focus) panel.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    const s = this.life, big = wide.matches, sheet = this.sheetOpen && !big, had = !!root.querySelector('.panel'), focus = document.activeElement?.dataset?.id, year = this.grew; this.grew = false;
+    const keep = (q) => reset ? 0 : root.querySelector(q)?.scrollTop || 0, tops = { '.pbody': keep('.pbody'), '.center': year ? 0 : keep('.center') };
+    if (big && this.tab === 'me') this.tab = 'do';
+    const was = this.was; this.was = { ...s.stats, money: s.money };
+    const [title, extra, kids] = big || sheet ? V.panel(this, G.actions(s)) : [];
+    const panel = title ? h('section', { class: 'panel' + (sheet && !had ? ' enter' : ''), tabindex: '-1', 'aria-label': title, ...(sheet ? { role: 'dialog', 'aria-modal': 'true' } : {}) },
+      h('header', { class: 'phead' }, h('div', {}, h('h2', {}, title), h('p', {}, extra)), sheet ? h('button', { type: 'button', class: 'btn small', 'data-id': 'close', onclick: () => this.closeSheet() }, 'Close') : null), h('div', { class: 'pbody' }, kids)) : null;
+    const stats = V.statBars(s, was), under = [h('div', { class: 'side' }, V.head(this, was), big ? [stats, V.details(this)] : null), h('main', { class: 'center', tabindex: '0', 'aria-label': 'Your story' }, V.logView(s)), V.tabBar(this), big ? null : stats].filter(Boolean);
+    if (sheet) for (const e of under) e.inert = true;
+    root.className = 'game' + (sheet ? ' sheet' : '') + (year ? ' grew' : '');
+    root.replaceChildren(...under, ...(sheet ? [h('div', { class: 'shade', onclick: () => this.closeSheet() })] : []), ...(panel ? [panel] : []));
+    for (const [q, y] of Object.entries(tops)) { const e = root.querySelector(q); if (e && y) e.scrollTop = y; }
+    void root.offsetWidth; for (const i of stats.querySelectorAll('i')) i.style.width = i.dataset.to;
+    if (focus && !modal.open) { const e = root.querySelector(`[data-id="${CSS.escape(focus)}"]`); if (e && !e.disabled) e.focus({ preventScroll: true }); else if (sheet) panel.focus({ preventScroll: true }); }
   },
 };
 
+const seed = () => crypto.getRandomValues(new Int32Array(1))[0];
+const still = window.matchMedia('(prefers-reduced-motion: reduce)'), moving = () => app.profile.settings.motion && !still.matches;
+let waiting;
 function deltas(list) { return list && list.length ? h('ul', { class: 'deltas' }, list.map((d) => h('li', { class: d.d > 0 ? 'up' : 'down' }, `${d.label} ${d.text || (d.d > 0 ? '+' : '') + Math.round(d.d)}`))) : null; }
 let timer;
 function toast(text, list = [], tone = 0) { toastBox.className = 'show ' + (tone < 0 ? 'bad' : 'good'); toastBox.replaceChildren(h('p', {}, text), ...[deltas(list)].filter(Boolean)); clearTimeout(timer); timer = setTimeout(() => { toastBox.className = ''; }, 2600 + text.length * 28); }
-function badge(text) { const b = h('div', { class: 'badge', role: 'status' }, text); document.body.append(b); setTimeout(() => b.remove(), 4200); }
+const unbadge = () => document.querySelectorAll('.badge').forEach((b) => b.remove());
+function badge(text) { unbadge(); const b = h('div', { class: 'badge', role: 'status' }, text); document.body.append(b); setTimeout(() => b.remove(), 2800); }
 let canCancel = false;
 function openModal(title, kids, cls = '', cancel = false) { canCancel = cancel; modal.className = cls; modal.replaceChildren(h('h2', { id: 'modal-title' }, title), ...kids.filter(Boolean)); if (!modal.open) modal.showModal(); modal.scrollTop = 0; if (!modal.contains(document.activeElement)) modal.querySelector('button:not([disabled])')?.focus(); }
 function closeModal() { if (modal.open) modal.close(); }
@@ -122,5 +130,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'n' || e.key === 'N') app.nextYear();
   if (/^[1-5]$/.test(e.key)) app.openTab(['path', 'people', 'do', 'money', 'me'][e.key - 1]);
 });
+
+// The page itself never moves: only lists that really have more to show may scroll.
+document.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 1) return;
+  for (let n = e.target; n instanceof Element && n !== document.body; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+wide.addEventListener('change', () => { if (app.screen === 'game') { app.sheetOpen = false; app.render(); } });
 
 app.profile = app.store.profile(); app.applySettings(); app.render();

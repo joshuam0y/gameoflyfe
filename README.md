@@ -14,7 +14,11 @@ Modules do not load from `file://`, so serve the folder:
 
 Then open http://127.0.0.1:8092/. Every path is relative, so it also works from a subfolder such as `/gameoflyfe/` on GitHub Pages.
 
-Keys: `N` for the next year, `1` to `5` for the sections, `Escape` to close a panel.
+Keys: `N` to age a year, `1` to `5` for the sections, `Escape` to close a panel.
+
+## Publishing
+
+GitHub Pages serves `main`. Run `node tools/stamp.mjs` after changing any script or the stylesheet: it puts one version number on every file in `index.html`, so a refresh never mixes old and new cached files.
 
 ## Tests
 
@@ -30,7 +34,8 @@ The bot presses random available buttons with several personas and checks every 
 | --- | --- |
 | `js/engine/` | Rules, with no access to the page. All randomness comes from a seed kept in the life |
 | `js/data/` | Countries, jobs, conditions, assets and events |
-| `js/ui/`, `js/main.js` | Screens and input |
+| `js/ui/`, `js/main.js` | Screens and input. `portrait.js` draws the people |
+| `tools/stamp.mjs` | Versions the files before publishing |
 | `test/` | Unit tests, bot and fuzz test |
 | `docs/FEATURES.md` | Research sources, what is in and what is left out |
 

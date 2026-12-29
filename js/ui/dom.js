@@ -16,7 +16,7 @@ const NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, props, ...kids) {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(props || {})) if (v != null) el.setAttribute(k, v);
-  for (const k of kids.flat(3)) if (k) el.append(k); return el;
+  for (const k of kids.flat(4)) if (k) el.append(k); return el;
 }
 const PATHS = {
   path: 'M4 19V8l8-4 8 4v11M9 19v-6h6v6M2 19h20', people: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M16 11a3 3 0 1 0-1-5.8M16 14c3.500 0 6 2 6 6',
