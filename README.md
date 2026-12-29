@@ -18,8 +18,9 @@ Keys: `N` for the next year, `1` to `5` for the sections, `Escape` to close a pa
 
 ## Tests
 
-    npm test              # unit tests, plus a bot that plays 1,500 lives (a few minutes)
+    npm test              # unit tests, plus a bot that plays 1,500 lives (several minutes)
     LIVES=100 npm test    # quicker
+    FROM=150 LIVES=150 node --test test/fuzz.test.js   # one chunk of a longer run
     STATS=1 npm test      # also prints causes of death
 
 The bot presses random available buttons with several personas and checks every invariant after each step. It needs Node 20 or newer.
@@ -29,9 +30,10 @@ The bot presses random available buttons with several personas and checks every 
 | Path | What it holds |
 | --- | --- |
 | `js/engine/` | Rules, with no access to the page. All randomness comes from a seed kept in the life |
-| `js/data/` | Countries, jobs, conditions, assets and events |
+| `js/data/` | Countries, jobs, routes into work, conditions, assets and events |
 | `js/ui/`, `js/main.js` | Screens and input |
 | `test/` | Unit tests, bot and fuzz test |
+| `docs/MINIGAMES.md` | What the page and the engine tell each other about mini-games |
 | `docs/FEATURES.md` | Research sources, what is in and what is left out |
 
 To add an event, add an `E(...)` or `A(...)` entry in `js/data/events/`. `dsl.js` explains the fields.

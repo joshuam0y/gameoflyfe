@@ -31,7 +31,7 @@ export function setCareer(s, p) {
   const ok = JOBS.filter((j) => {
     const need = j.req.e || 'none';
     if (j.req.age && p.age < j.req.age) return false;
-    if (j.req.sport) return false;
+    if (j.req.sport || j.req.mus || j.req.act) return false;
     return EDU_RANK[need] < 3 ? EDU_RANK[p.edu] >= EDU_RANK[need] : p.edu === need;
   });
   const j = weighted(s, ok, (x) => EDU_RANK[x.req.e || 'none'] === EDU_RANK[p.edu] ? 4 : 1);

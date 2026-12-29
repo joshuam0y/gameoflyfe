@@ -15,6 +15,7 @@ import { prisonYear } from './crime.js';
 import { DO, offerBaby, sys, SYS } from './prompts.js';
 import { buildActions } from './actions.js';
 import { epitaphFor, obituary } from './ending.js';
+import { refreshGoals, settleGoals } from './goals.js';
 
 export const VERSION = 1;
 
@@ -25,7 +26,7 @@ function blank(seed) {
     money: 0, savings: 0, stocks: {}, prices: {}, moves: {}, luck: 3, days: 2, fame: 0, people: [], nextId: 1, school: null, edu: [], majors: [], hsGrades: null, uniGrades: null,
     job: null, special: null, partTime: null, pension: 0, retired: false, workYears: 0, fields: [], board: [], homes: [], cars: [], loans: [], credit: 0, homeMarket: [], carMarket: [], lifestyle: 'normal',
     conditions: [], record: [], prison: null, escape: null, licences: {}, countries: [], prenup: false, will: null, expecting: false,
-    log: [], rings: [], pending: [], seen: {}, flags: {}, counts: {}, bill: [], result: null, dead: null, lineage: [], challenge: null,
+    log: [], rings: [], pending: [], seen: {}, flags: {}, counts: {}, bill: [], result: null, dead: null, lineage: [], challenge: null, creds: [], ways: [], course: null, goals: { active: [], done: {} },
   };
 }
 
@@ -58,7 +59,7 @@ export function newLife(o = {}) {
   return s;
 }
 function finishStart(s) {
-  refreshMarkets(s); refreshBoard(s); s.days = maxDays(s);
+  refreshMarkets(s); refreshBoard(s); s.days = maxDays(s); refreshGoals(s);
 }
 export const maxDays = (s) => s.age < 5 ? 2 : s.age < 13 ? 4 : s.age < 18 ? 6 : s.prison ? 5 : s.age > 80 ? 5 : s.retired ? 9 : 7;
 
@@ -79,12 +80,15 @@ export function perform(s, id, list = actions(s)) {
   const a = list.find((x) => x.id === id);
   if (!a || !a.ok) return null;
   s.days -= a.days; s.money -= a.cost; s.undo = null; s.result = null;
+  // Goals count what you did, so 'talk:12' is remembered as 'talk'.
+  const kind = 'did_' + id.replace(/:\d+$/, ''); s.counts[kind] = (s.counts[kind] || 0) + 1;
   const r = a.run();
   prune(s);
-  if (r.quiet) return { quiet: true };
+  if (r.quiet) { settleGoals(s); return { quiet: true }; }
   let out;
   if (r.done) out = { text: r.done.text, deltas: r.done.deltas, tone: r.done.tone };
   else { const f = fx(s, r.e, r.c || {}); out = { text: r.text, deltas: f.deltas, tone: f.tone }; if (a.days > 0) log(s, r.text, f.tone); }
+  const goals = settleGoals(s); if (goals.length) out.goals = goals;
   return out;
 }
 
@@ -93,12 +97,23 @@ export const defOf = (id) => id.startsWith('sys_') ? SYS[id.slice(4)] : EVENT[id
 const val = (x, s, c) => typeof x === 'function' ? x(s, c) : x;
 export function choicesOf(s, def, c) { return typeof def.choices === 'function' ? def.choices(s, c) : def.choices; }
 function toneOf(e = {}) {
-  if (['sentence', 'recapture', 'split', 'breakup', 'injury', 'voteOut', 'losePartner', 'loseJob', 'arrest'].includes(e.do)) return -10;
+  if (['sentence', 'recapture', 'split', 'breakup', 'injury', 'voteOut', 'losePartner', 'loseJob', 'arrest', 'addYears'].includes(e.do)) return -10;
   return (e.j || 0) + (e.h || 0) + (e.w || 0) + (e.ch || 0) + (e.rel || 0) / 2 + (e.pop || 0) / 2 + (e.gr || 0) / 2 + (e.perf || 0) / 2 + (e.fame || 0) + (e.m ? (e.m > 0 ? 3 : -2) : 0) - (e.cond ? 4 : 0) + (e.luck ? 5 : 0);
+}
+// Mini-games: see docs/MINIGAMES.md. The page plays them; the engine only hears a score from 0 to 1.
+export const MINI_TYPES = ['timing', 'memory', 'tap', 'reaction'];
+function miniOf(s, def, c) {
+  const m = def.mini && val(def.mini, s, c); if (!m || !MINI_TYPES.includes(m.type)) return null;
+  return { type: m.type, level: clamp(Math.round(m.level || 1), 1, 3) };
+}
+// A score of .5 leaves the odds alone; a perfect one nearly guarantees it, and a zero leaves a fifth of the chance.
+export function miniOdds(p, score) {
+  const q = clamp(Number.isFinite(score) ? score : 0, 0, 1);
+  return q >= .5 ? p + Math.max(0, .96 - p) * (q - .5) * 2 : p * (.2 + 1.6 * q);
 }
 export function view(s) {
   const p = s.pending[0]; if (!p) return null;
-  const def = defOf(p.id);
+  const def = defOf(p.id), mini = miniOf(s, def, p.c);
   return {
     id: p.id, title: fill(s, def.title, p.c), text: fill(s, val(def.text, s, p.c), p.c),
     choices: choicesOf(s, def, p.c).map(([label, outs, x = {}]) => {
@@ -106,20 +121,21 @@ export function view(s) {
       if (x.need) { const n = x.need(s, p.c); if (n !== true) why = n || 'Not available'; }
       if (!why && cost > 0 && cost > s.money) why = `Costs ${money(s, cost)}`;
       let odds = null;
-      if (outs.length > 1) { const w = outs.map((o) => Math.max(0, val(o[0], s, p.c))), t = w.reduce((a, b) => a + b, 0) || 1; odds = Math.round(outs.reduce((a, o, i) => a + (toneOf(o[2]) >= 0 ? w[i] : 0), 0) / t * 100); }
-      return { label: fill(s, label, p.c), ok: !why, why, cost, odds };
+      if (outs.length > 1) { const w = outs.map((o) => Math.max(0, val(o[0], s, p.c))), t = w.reduce((a, b) => a + b, 0) || 1; odds = Math.round(outs.reduce((a, o, i) => a + ((mini && x.mini ? i === 0 : toneOf(o[2]) >= 0) ? w[i] : 0), 0) / t * 100); }
+      return { label: fill(s, label, p.c), ok: !why, why, cost, odds, mini: !!(mini && x.mini) };
     }),
+    mini,
   };
 }
 // Decisions that no longer make sense (the career ended, the person is gone) are dropped.
-const NEEDS = { bigmatch: 'athlete', bill: 'politician', reelection: 'politician', campaign: 'politician', record: 'musician', label: 'musician', tour: 'musician', role: 'actor', sponsor: 'creator' };
+const NEEDS = { bigmatch: 'athlete', bill: 'politician', reelection: 'politician', campaign: 'politician', record: 'musician', label: 'musician', tour: 'musician', role: 'actor', audition: 'actor', sponsor: 'creator' };
 export function prune(s) {
   s.pending = s.pending.filter((p) => {
     const k = p.id.startsWith('sys_') ? p.id.slice(4) : '';
     if (NEEDS[k] && (!s.special || s.special.type !== NEEDS[k])) return false;
     if (k === 'retire' && !s.job) return false;
     if (k === 'reelection' && !s.special.office) return false;
-    if (s.prison && ['interview', 'fund', 'major', 'leaving', 'move', 'date', 'wanted', 'arrest'].includes(k)) return false;
+    if (s.prison && ['interview', 'fund', 'major', 'leaving', 'move', 'date', 'wanted', 'arrest', 'getaway', 'tryout', 'bootcamp', 'favour', 'offer', 'internship', 'tradepick', 'tradefund', 'placement', 'roadtest'].includes(k)) return false;
     if (p.c.who == null || k === 'funeral') return true;
     const w = person(s, p.c.who);
     if (!w || !w.alive) return false;
@@ -129,7 +145,10 @@ export function prune(s) {
     return true;
   });
 }
-export function choose(s, i) {
+export const choose = (s, i) => resolve(s, i, null);
+// The same as choose, for a choice marked `mini`: the score moves the odds of that choice.
+export const chooseMini = (s, i, score) => resolve(s, i, clamp(Number.isFinite(score) ? score : 0, 0, 1));
+function resolve(s, i, score) {
   const p = s.pending[0]; if (!p) return null;
   const def = defOf(p.id), ch = choicesOf(s, def, p.c)[i], shown = view(s), v = shown.choices[i], title = shown.title;
   if (!ch || !v.ok) return null;
@@ -138,7 +157,14 @@ export function choose(s, i) {
   if (outs.length > 1 && s.luck > 0) { const keep = s.undo; s.undo = null; const r = s.result; s.result = null; snap = JSON.stringify(s); s.undo = keep; s.result = r; }
   s.pending.shift();
   if (v.cost) s.money -= v.cost;
-  const o = outs.length === 1 ? outs[0] : weighted(s, outs, (x) => val(x[0], s, p.c));
+  let ws = outs.map((x) => Math.max(0, val(x[0], s, p.c)));
+  if (score !== null && v.mini) {
+    // In a mini-game choice the first outcome is the win.
+    const good = outs.map((_, n) => n === 0), total = ws.reduce((a, b) => a + b, 0), g = ws.reduce((a, w, n) => a + (good[n] ? w : 0), 0) / (total || 1);
+    if (g > 0 && g < 1) { const q = miniOdds(g, score); ws = ws.map((w, n) => w * (good[n] ? q / g : (1 - q) / (1 - g))); }
+    s.counts.minis = (s.counts.minis || 0) + 1; if (score >= .8) s.counts.miniWins = (s.counts.miniWins || 0) + 1;
+  } else score = null;
+  const o = outs.length === 1 ? outs[0] : outs[weighted(s, outs.map((_, n) => n), (n) => ws[n])];
   const text = fill(s, o[1], p.c), e = o[2] || {};
   const f = fx(s, e, p.c);
   if (p.id !== 'sys_exam') log(s, /[.?!]$/.test(title) ? `${title} ${text}` : `${title}: ${text}`, f.tone + (toneOf(e) === -10 ? -10 : 0));
@@ -146,19 +172,20 @@ export function choose(s, i) {
   if (e.do2) DO[e.do2](s, e.arg2, p.c);
   prune(s);
   const bad = toneOf(e) < 0;
-  s.undo = bad && snap ? { snap, i } : null;
+  s.undo = bad && snap ? { snap, i, score } : null;
   s.result = { title, text, deltas: f.deltas, tone: bad ? -1 : 1 };
+  const goals = settleGoals(s); if (goals.length) s.result.goals = goals;
   return s.result;
 }
 export const canReroll = (s) => !!(s.undo && s.luck > 0);
 // Luck: rewind the last bad outcome and roll again. The dice move on, so the result can differ.
 export function reroll(s) {
   if (!canReroll(s)) return null;
-  const { snap, i } = s.undo, old = JSON.parse(snap), nextRng = (s.rng ^ 0x5bd1e995) | 0;
+  const { snap, i, score } = s.undo, old = JSON.parse(snap), nextRng = (s.rng ^ 0x5bd1e995) | 0;
   for (const k of Object.keys(s)) delete s[k];
   Object.assign(s, old); s.luck--; s.rng = nextRng; s.undo = null;
   s.counts.rerolls = (s.counts.rerolls || 0) + 1;
-  return choose(s, i);
+  return resolve(s, i, score ?? null);
 }
 
 // ---- Events
@@ -199,7 +226,7 @@ export function ageUp(s) {
   s.rings.push(Math.round(s.stats.joy));
   s.age++;
   s.log.push({ age: s.age, lines: [] });
-  for (const k of ['asked', 'asked2', 'asked3', 'asked4']) delete s[k];
+  for (const k of ['asked', 'asked2', 'asked3', 'asked4', 'asked5']) delete s[k];
   if (s.credit > 0) s.credit--;
   if (s.expecting && !s.prison) { s.expecting = false; offerBaby(s); }
   agePeople(s, sys);
@@ -224,9 +251,9 @@ export function ageUp(s) {
   conditionsYear(s);
   s.days = maxDays(s);
   if (chance(s, mortality(s.age, s.stats.health, COUNTRY[s.country].life) + s.conditions.reduce((t, c) => t + CONDITION[c.id].mort, 0) * (s.age > 60 ? 1 : .6))) { die(s); return true; }
-  if (s.pending.length < 3) { drawEvent(s, false); if (s.age > 5 && chance(s, .22)) drawEvent(s, false); }
-  if (chance(s, .5)) drawEvent(s, true);
-  prune(s);
+  if (s.pending.length < 3) { drawEvent(s, false); if (s.age > 5 && chance(s, .34)) drawEvent(s, false); }
+  if (chance(s, .55)) drawEvent(s, true);
+  prune(s); settleGoals(s); refreshGoals(s);
   if (s.log[s.log.length - 1].lines.length === 0) log(s, pick(s, ['A quiet year. You found a favourite chair.', 'Nothing much happened, pleasantly.', 'You had a year like a warm bath: calm, then slightly wrinkly.', 'You mostly thought about soup.']));
   return true;
 }
@@ -244,7 +271,7 @@ function bodyYear(s) {
   }
   const home = s.homes.find((x) => !x.let);
   const friends = living(s).filter((p) => p.bond > 60).length;
-  const base = 47 + Math.min(10, friends * 2) + (home ? 3 : 0) + (h.karma - 50) / 10 + { frugal: -3, normal: 0, lavish: 5 }[s.lifestyle] + (s.money < 0 ? -10 : 0);
+  const base = 42 + Math.min(10, friends * 2) + (home ? 3 : 0) + (h.karma - 50) / 10 + { frugal: -3, normal: 0, lavish: 5 }[s.lifestyle] + (s.money < 0 ? -10 : 0);
   st.joy = clamp(st.joy + (base - st.joy) * .24 + range(s, -4, 4));
   if (st.joy < 18 && !s.prison && a >= 12) {
     if (!has(s, 'depression') && a >= 13 && chance(s, .5)) { s.conditions.push({ id: 'depression', years: 0 }); log(s, 'You have been low for a long time. A doctor would call it depression, and it can be treated.', -1); }
@@ -328,5 +355,6 @@ function schoolSeed(n) {
   n.school = { stage, year: 1, grades: clamp(Math.round(n.stats.wits * .8 + 12)), pop: int(n, 25, 70), club: null, major: null, prog: null, funding: null, studied: 0, warn: 0 };
 }
 const MAJOR_FOR = { nurse: 'biology', therapist: 'psychology', pharmacist: 'chemistry', lab: 'biology', marine: 'biology', engineer: 'engineering', developer: 'computing', gamedev: 'computing', designer: 'art', journalist: 'literature', museum: 'history', accountant: 'economics', banker: 'economics', actuary: 'maths', diplomat: 'politics' };
-const majorFor = (n, job) => MAJOR_FOR[job] || 'history';
+const majorFor = (n, job) => MAJOR_FOR[job] || (JOB[job].req.m || ['history'])[0];
+export { goalProgress } from './ending.js';
 export { netWorth, jobTitle, money, partner, living, person };

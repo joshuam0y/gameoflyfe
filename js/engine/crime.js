@@ -25,8 +25,8 @@ export function commit(s, id, sys) {
     const r = fx(s, { j: c.joy || -1 });
     return { text: loot ? `You got away with it, and ${money(s, loot)}. You also got a new habit of looking over your shoulder.` : 'You painted a very large duck on a very dull wall. Nobody saw.', deltas: r.deltas, tone: 1 };
   }
-  sys(s, s.age < 18 ? 'youthcourt' : 'arrest', { crime: id });
-  return { text: 'It went wrong almost at once. A firm hand landed on your shoulder.', deltas: [], tone: -1 };
+  sys(s, s.age < 18 ? 'youthcourt' : 'getaway', { crime: id });
+  return { text: s.age < 18 ? 'It went wrong almost at once. A firm hand landed on your shoulder.' : 'It went wrong almost at once.', deltas: [], tone: -1 };
 }
 
 export const LAWYERS = {

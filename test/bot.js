@@ -1,5 +1,5 @@
 // A bot that plays by pressing random available buttons, and complains when something is off.
-import { actions, ageUp, canReroll, choose, continueAs, heirs, newLife, perform, reroll, view, defOf } from '../js/engine/game.js';
+import { actions, ageUp, canReroll, choose, chooseMini, continueAs, goalProgress, MINI_TYPES, heirs, jobTitle, newLife, perform, reroll, view, defOf } from '../js/engine/game.js';
 import { earned } from '../js/engine/ending.js';
 import { COUNTRY } from '../js/data/countries.js';
 
@@ -15,6 +15,8 @@ export function check(s) {
   if (s.fame < 0 || s.fame > 100) bad('fame ' + s.fame);
   if (s.special) for (const [k, v] of Object.entries(s.special)) if (typeof v === 'number' && !Number.isFinite(v)) bad(`special.${k}`);
   for (const v of Object.values(s.prices)) if (!(v > 0 && Number.isFinite(v))) bad('price');
+  if (s.job && (!jobTitle(s) || !Number.isFinite(s.job.pay) || s.job.pay <= 0)) bad('job ' + JSON.stringify(s.job));
+  if (new Set(s.creds).size !== s.creds.length) bad('duplicate certificate');
   const ids = new Set();
   for (const p of s.people) {
     if (ids.has(p.id)) bad('duplicate person'); ids.add(p.id);
@@ -37,6 +39,18 @@ export function check(s) {
   }
 }
 
+// Three short-term goals at every age, well formed, and looking at them changes nothing.
+export function goals(s) {
+  if (s.dead) return;
+  const before = JSON.stringify(s), list = goalProgress(s), short = list.filter((g) => g.kind === 'goal');
+  if (JSON.stringify(s) !== before) throw new Error('goalProgress changed the life');
+  if (short.length !== 3) throw new Error(`${short.length} goals at ${s.age}`);
+  for (const g of list) {
+    if (!g.id || !g.name || !g.desc || !g.steps.length || typeof g.done !== 'boolean') throw new Error('bad goal ' + JSON.stringify(g));
+    for (const x of g.steps) if (typeof x.done !== 'boolean' || /undefined|NaN|\[object|Infinity/.test(x.text)) throw new Error(`bad step in ${g.id}: ${x.text}`);
+  }
+}
+
 // Personas: pure random play is one group in four; the others lean towards a kind of life, the way people do.
 const HARM = /^(crime:|sp:quit|job:quit|job:slack|split|divorce|argue|sch:drop|sch:skip|retire|in:trouble|casino)/;
 const FOCUS = ['sp:actor', 'sp:music', 'sp:sport', 'sp:create', 'sp:politics', 'sp:biz'], LESSON = { 'sp:actor': 'les:act', 'sp:music': 'les:mus', 'sp:sport': 'les:spo' };
@@ -48,18 +62,18 @@ function persona(seed) {
     const want = (re) => list.filter((a) => re.test(a.id));
     const sick = want(/^(spec|treat|rehab):/); if (sick.length && r() < .5) return sick;
     let pickFrom = [];
-    if (kind === 'family') pickFrom = want(/^(romance|propose|baby|clinic|date|adopt|homework|fun|talk|meet|home:|sch:study|apply|job:hard)/);
-    if (kind === 'career') pickFrom = s.special ? want(/^(act|aud|mus|ath|post|cr|pol|biz):/) : s.age >= 16 && want(new RegExp('^' + focus)).length ? want(new RegExp('^' + focus)) : want(new RegExp('^(' + (LESSON[focus] || 'read') + '|sch:study|apply|job:hard|save)'));
-    if (kind === 'healthy') pickFrom = want(/^(run|gym|meditate|checkup|therapy|volunteer|talk|apply|read|job:hard|trip)/);
+    if (kind === 'family') pickFrom = want(/^(romance|propose|baby|clinic|date|adopt|homework|fun|talk|meet|home:|sch:study|apply|way|job:hard|ts:|crs:)/);
+    if (kind === 'career') pickFrom = s.special ? want(/^(act|aud|mus|ath|post|cr|pol|biz):/) : s.age >= 16 && want(new RegExp('^' + focus)).length ? want(new RegExp('^' + focus)) : want(new RegExp('^(' + (LESSON[focus] || 'read') + '|sch:study|apply|way|intern|job:hard|save)'));
+    if (kind === 'healthy') pickFrom = want(/^(run|gym|meditate|checkup|therapy|volunteer|talk|apply|way|read|job:hard|trip)/);
     return pickFrom.length && r() < .65 ? pickFrom : list;
   };
 }
 
 // style: 0 passive, 1 random, 2 ambitious
 export function play(seed, o = {}) {
-  const r = rnd(seed * 7919 + 13), s = o.life || newLife({ seed: seed * 101 + 5, country: Object.keys(COUNTRY)[seed % 22] });
+  const r = rnd(seed * 7919 + 13), s = o.life || newLife({ seed: seed * 101 + 5, country: Object.keys(COUNTRY)[seed % 22], challenge: o.challenge });
   const seen = o.seen || new Map(), acts = o.acts || new Map(), style = o.style ?? Math.floor(seed / 4) % 3, lean = persona(seed);
-  const stat = { peak: 0, joy: 0, years: 0 };
+  const stat = { peak: 0, joy: 0, years: 0, minis: 0, dare: false, via: new Map(), jobs: new Set() };
   let steps = 0;
   while (!s.dead) {
     if (++steps > 20000) throw new Error('stuck');
@@ -68,7 +82,14 @@ export function play(seed, o = {}) {
       if (/undefined|NaN|\[object|\{|null/.test(v.title + v.text + v.choices.map((c) => c.label).join())) throw new Error(`bad text in ${v.id}: ${v.text}`);
       const ok = v.choices.map((c, i) => c.ok ? i : -1).filter((i) => i >= 0);
       if (!ok.length) throw new Error('no available choice in ' + v.id);
-      let res = choose(s, ok[Math.floor(r() * ok.length)]);
+      if (v.mini) {
+        if (!MINI_TYPES.includes(v.mini.type) || ![1, 2, 3].includes(v.mini.level)) throw new Error('bad mini in ' + v.id);
+        if (!v.choices.some((c) => c.mini)) throw new Error('mini without a choice in ' + v.id);
+        if (!v.choices.some((c) => !c.mini && c.ok)) throw new Error('mini cannot be skipped in ' + v.id);
+      } else if (v.choices.some((c) => c.mini)) throw new Error('mini choice without a mini in ' + v.id);
+      const at = ok[Math.floor(r() * ok.length)], mini = v.choices[at].mini && r() < .75;
+      if (mini) stat.minis++;
+      let res = mini ? chooseMini(s, at, r()) : choose(s, at);
       if (!res) throw new Error('choice did nothing in ' + v.id);
       if (canReroll(s) && r() < .3) res = reroll(s);
       if (/undefined|NaN|\[object|\{/.test(res.text)) throw new Error(`bad result in ${v.id}: ${res.text}`);
@@ -91,7 +112,7 @@ export function play(seed, o = {}) {
     } else if (s.escape) perform(s, 'esc:quit');
     else {
       if (!ageUp(s)) throw new Error('ageUp refused');
-      check(s); earned(s); stat.years++; stat.joy += s.stats.joy; stat.peak = Math.max(stat.peak, s.money + s.savings);
+      check(s); if (earned(s).dare) stat.dare = true; goals(s); if (s.job) { stat.jobs.add(s.job.id); if (s.job.years === 1) stat.via.set(s.job.via, (stat.via.get(s.job.via) || 0) + 1); } stat.years++; stat.joy += s.stats.joy; stat.peak = Math.max(stat.peak, s.money + s.savings);
     }
   }
   for (const y of s.log) for (const l of y.lines) if (/undefined|NaN|\[object|\{/.test(l.t)) throw new Error('bad log: ' + l.t);

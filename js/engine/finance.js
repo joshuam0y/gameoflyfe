@@ -51,7 +51,7 @@ export function yearMoney(s, gross) {
   if (s.age >= 18 && !s.prison) {
     const life = LIFESTYLE[s.lifestyle], home = livesAtHome(s);
     const net = Math.max(0, gross - taxOn(s, gross) + (s.pension || 0));
-    const studying = s.school && ['uni', 'grad'].includes(s.school.stage);
+    const studying = s.school && ['uni', 'grad', 'trade'].includes(s.school.stage);
     const mate = living(s, 'spouse')[0];
     const benefitsDue = !gross && !s.pension;
     let cost = Math.max(life.cost * (home || studying ? .35 : benefitsDue ? .7 : 1), 0) + Math.min(2e6, Math.max(0, net - 30000) * life.share);
