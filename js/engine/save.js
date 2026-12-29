@@ -2,15 +2,17 @@
 // from a known-good shape; unknown fields are dropped and every id must exist in the data.
 import { COUNTRY } from '../data/countries.js';
 import { CLUBS, GRAD, JOB, MAJORS, PART_TIME } from '../data/jobs.js';
+import { CREDS, WAY_NAME } from '../data/routes.js';
 import { CONDITION } from '../data/conditions.js';
 import { STOCKS } from '../data/assets.js';
 import { CAR, HOME, LIFESTYLE, PET } from './finance.js';
 import { INDUSTRIES } from './special.js';
 import { ACHIEVEMENTS, DARE, EPITAPH } from './ending.js';
+import { GOAL, refreshGoals } from './goals.js';
 import { actions, ageUp, defOf, newLife, VERSION, view } from './game.js';
 
 // Lookups below use ids from untrusted files, so the tables must not inherit names like "constructor".
-for (const table of [COUNTRY, CLUBS, GRAD, JOB, MAJORS, CONDITION, CAR, HOME, LIFESTYLE, PET, INDUSTRIES, DARE, EPITAPH]) Object.setPrototypeOf(table, null);
+for (const table of [COUNTRY, CLUBS, GRAD, JOB, MAJORS, CONDITION, CAR, HOME, LIFESTYLE, PET, INDUSTRIES, DARE, EPITAPH, CREDS, GOAL]) Object.setPrototypeOf(table, null);
 
 export const APP = 'gameoflyfe';
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -38,11 +40,11 @@ export function sanitizeLife(raw) {
   if (raw.v !== VERSION) fail(`This save was made by a different version (${String(raw.v).slice(0, 8)}).`);
   const r = plain(raw), s = newLife({ seed: 1 });
   // Same type as the fresh life, or the fresh life's value stays.
-  const nullable = ['school', 'job', 'special', 'partTime', 'prison', 'escape', 'will', 'dead', 'challenge', 'hsGrades', 'uniGrades', 'result', 'undo'];
+  const nullable = ['school', 'job', 'special', 'partTime', 'prison', 'escape', 'will', 'dead', 'challenge', 'hsGrades', 'uniGrades', 'result', 'undo', 'course'];
   for (const k of Object.keys(s)) {
     if (k in r && !nullable.includes(k) && typeof r[k] === typeof s[k] && Array.isArray(r[k]) === Array.isArray(s[k]) && r[k] !== null) s[k] = r[k];
   }
-  for (const k of ['asked', 'asked2', 'asked3', 'asked4', 'ran', 'tried', 'cut', 'gave', 'lotto', 'lottoAge', 'lowAge', 'wasPopular']) if (typeof r[k] === 'number') s[k] = r[k];
+  for (const k of ['asked', 'asked2', 'asked3', 'asked4', 'asked5', 'ran', 'tried', 'cut', 'gave', 'lotto', 'lottoAge', 'lowAge', 'wasPopular']) if (typeof r[k] === 'number') s[k] = r[k];
   if (typeof r.did === 'string') s.did = r.did;
   s.v = VERSION; s.rng = Math.trunc(num(s.rng, -2147483648, 2147483647, 1)) | 0;
   s.age = Math.trunc(num(s.age, 0, 122)); s.gen = Math.trunc(num(s.gen, 1, 999)); s.days = Math.trunc(num(s.days, 0, 9)); s.luck = Math.trunc(num(s.luck, 0, 9)); s.fame = num(s.fame, 0, 100);
@@ -69,9 +71,16 @@ export function sanitizeLife(raw) {
   s.people = s.people.filter((p) => !(['partner', 'spouse'].includes(p.rel) && p.alive && (p.age < 18 || s.age < 18)) && !(p.rel === 'sweetheart' && p.alive && (p.age !== s.age || s.age < 13 || s.age > 17)));
   s.nextId = Math.max(1, ...s.people.map((p) => p.id + 1));
   s.will = Number.isInteger(r.will) ? r.will : null;
-  s.school = isObj(r.school) && ['primary', 'middle', 'high', 'uni', 'grad'].includes(r.school.stage) && (r.school.stage !== 'grad' || GRAD[r.school.prog]) && (r.school.stage !== 'uni' || MAJORS[r.school.major])
-    ? { stage: r.school.stage, year: num(r.school.year, 1, 12), grades: num(r.school.grades, 0, 100, 50), pop: num(r.school.pop, 0, 100, 50), club: CLUBS[r.school.club] ? r.school.club : null, major: MAJORS[r.school.major] ? r.school.major : null, prog: GRAD[r.school.prog] ? r.school.prog : null, funding: typeof r.school.funding === 'string' ? r.school.funding : null, studied: num(r.school.studied, 0, 3), warn: r.school.warn ? 1 : 0 } : null;
-  s.job = isObj(r.job) && JOB[r.job.id] ? { id: r.job.id, rank: Math.trunc(num(r.job.rank, 0, JOB[r.job.id].ranks.length - 1)), pay: num(r.job.pay, 0, 1e9), perf: num(r.job.perf, 0, 100, 50), years: num(r.job.years, 0, 120), boss: num(r.job.boss, 0, 100, 50), effort: num(r.job.effort, -1, 2, 0), inRank: num(r.job.inRank, 0, 120) } : null;
+  s.school = isObj(r.school) && ['primary', 'middle', 'high', 'uni', 'grad', 'trade'].includes(r.school.stage) && (r.school.stage !== 'trade' || isKind(r.school.trade, 'trade')) && (r.school.stage !== 'grad' || GRAD[r.school.prog]) && (r.school.stage !== 'uni' || MAJORS[r.school.major])
+    ? { stage: r.school.stage, year: num(r.school.year, 1, 12), grades: num(r.school.grades, 0, 100, 50), pop: num(r.school.pop, 0, 100, 50), club: CLUBS[r.school.club] ? r.school.club : null, major: MAJORS[r.school.major] ? r.school.major : null, prog: GRAD[r.school.prog] ? r.school.prog : null, funding: typeof r.school.funding === 'string' ? r.school.funding : null, studied: num(r.school.studied, 0, 3), warn: r.school.warn ? 1 : 0, ...(r.school.stage === 'trade' ? { trade: r.school.trade } : {}) } : null;
+  s.job = isObj(r.job) && JOB[r.job.id] ? { id: r.job.id, rank: Math.trunc(num(r.job.rank, 0, JOB[r.job.id].ranks.length - 1)), pay: num(r.job.pay, 0, 1e9), perf: num(r.job.perf, 0, 100, 50), years: num(r.job.years, 0, 120), boss: num(r.job.boss, 0, 100, 50), effort: num(r.job.effort, -1, 2, 0), inRank: num(r.job.inRank, 0, 120),
+    via: typeof r.job.via === 'string' && Object.hasOwn(WAY_NAME, r.job.via) || VIA.includes(r.job.via) ? r.job.via : 'board', title: typeof r.job.title === 'string' ? cleanLine(r.job.title) || null : null, train: Math.trunc(num(r.job.train, 0, 6)), goal: num(r.job.goal, 0, 1e8) } : null;
+  // Added in the careers update. Saves from before it have none of these, and simply start with empty ones.
+  s.creds = Array.isArray(r.creds) ? [...new Set(r.creds.filter((c) => typeof c === 'string' && CREDS[c]))] : [];
+  s.course = isObj(r.course) && isKind(r.course.id, 'online') ? { id: r.course.id, left: Math.trunc(num(r.course.left, 1, 4)) } : null;
+  s.ways = (Array.isArray(r.ways) ? r.ways : []).filter((w) => isObj(w) && Object.hasOwn(WAY_NAME, String(w.kind)) && JOB[w.job]).slice(0, 14).map((w) => ({
+    kind: w.kind, job: w.job, pay: num(w.pay, 1000, 1e8), ...(typeof w.goal === 'number' ? { goal: num(w.goal, 0, 1e8), years: Math.trunc(num(w.years, 1, 6)) } : {}), ...(typeof w.title === 'string' ? { title: cleanLine(w.title) } : {}),
+    ...(['music', 'acting', 'sport'].includes(w.skill) ? { skill: w.skill } : {}), ...(Number.isInteger(w.who) ? { who: w.who } : {}), ...(w.done ? { done: true } : {}) })).filter((w) => (w.kind !== 'talent' || w.skill) && (w.kind !== 'kin' || w.who != null));
   s.partTime = PART_TIME.some((p) => p.id === r.partTime) ? r.partTime : null;
   s.special = isObj(r.special) && ['actor', 'musician', 'athlete', 'creator', 'politician', 'business'].includes(r.special.type) && (r.special.type !== 'business' || INDUSTRIES[r.special.ind]) ? r.special : null;
   s.prison = isObj(r.prison) && typeof r.prison.years === 'number' ? { charge: String(r.prison.charge || 'theft'), years: num(r.prison.years, 1, 99), served: num(r.prison.served, 0, 99), conduct: num(r.prison.conduct, 0, 100, 50), sec: Math.trunc(num(r.prison.sec, 1, 3)), appealed: num(r.prison.appealed, -9, 99), asked: num(r.prison.asked, -9, 99), studied: num(r.prison.studied, 0, 9) } : null;
@@ -93,6 +102,10 @@ export function sanitizeLife(raw) {
   s.dead = isObj(r.dead) ? { age: num(r.dead.age, 0, 122), cause: String(r.dead.cause || ''), worth: num(r.dead.worth, -1e15, 1e15, 0), epitaph: EPITAPH[r.dead.epitaph] ? r.dead.epitaph : 'steady', obit: Array.isArray(r.dead.obit) ? r.dead.obit.filter((x) => typeof x === 'string').slice(0, 12) : [] } : null;
   s.pending = (Array.isArray(r.pending) ? r.pending : []).filter((p) => isObj(p) && typeof p.id === 'string' && isObj(p.c)).slice(0, 12).filter((p) => { try { return !!defOf(p.id) && !((defOf(p.id).adult || p.id === 'sys_date') && s.age < 18); } catch { return false; } });
   s.pending = s.pending.filter((p) => { try { const v = view({ ...s, pending: [p] }); return v.choices.length > 0 && typeof v.text === 'string'; } catch { return false; } });
+  const g = isObj(r.goals) ? r.goals : {};
+  s.goals = { active: (Array.isArray(g.active) ? g.active : []).filter((a) => isObj(a) && typeof a.id === 'string' && GOAL[a.id]).slice(0, 3).map((a) => ({ id: a.id, at: num(a.at, 0, 122), b: Object.fromEntries(GOAL[a.id].watch.map((k) => [k, num(isObj(a.b) ? a.b[k] : 0, 0, 1e9, 0)])), ...(typeof a.won === 'number' ? { won: num(a.won, 0, 122) } : {}) })),
+    done: Object.fromEntries(Object.entries(isObj(g.done) ? g.done : {}).filter(([k, v]) => GOAL[k] && typeof v === 'number')) };
+  if (!s.goals.active.length && !s.dead) refreshGoals(s);
   s.result = null; s.undo = null; s.jobField = s.job ? JOB[s.job.id].field : null;
   // Last check: the engine must be able to continue from here.
   try {
@@ -101,6 +114,8 @@ export function sanitizeLife(raw) {
   } catch { fail('This save is damaged.'); }
   return s;
 }
+const VIA = ['trade', 'online', 'inside', 'intern'];
+const isKind = (id, kind) => typeof id === 'string' && !!CREDS[id] && CREDS[id].kind === kind;
 const cleanLine = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').slice(0, 60);
 
 export const blankProfile = () => ({ v: 1, achievements: {}, epitaphs: {}, dares: {}, lives: 0, best: 0, settings: { theme: 'auto', text: 'normal', motion: true, odds: true } });

@@ -2,17 +2,18 @@
 // `why` is a reason the action is unavailable right now; it is shown on the disabled button.
 import { COUNTRY } from '../data/countries.js';
 import { CLUBS, GIGS, GRAD, JOB, MAJORS, PART_TIME } from '../data/jobs.js';
+import { CREDS, WAY_NAME } from '../data/routes.js';
 import { CONDITION } from '../data/conditions.js';
 import { PETS, QUIZ, STOCKS, TRIPS } from '../data/assets.js';
 import { chance, int, pick, range, sample } from './rng.js';
 import { cap, clamp, fx, has, living, log, money, partner, person, relName } from './util.js';
 import { CAR, HOME, LIFESTYLE, PET } from './finance.js';
-import { hire, jobTitle, missing, pensionFor, promote, refreshBoard, retire } from './jobs.js';
-import { auditionOdds, campaignCost, GENRES, INDUSTRIES, NICHES, OFFICE, SPORTS, startSpecial, subsText } from './special.js';
+import { hire, jobTitle, missing, pensionFor, postTitle, promote, refreshBoard, retire, terms } from './jobs.js';
+import { campaignCost, auditionOdds, GENRES, INDUSTRIES, NICHES, OFFICE, SPORTS, startSpecial, subsText } from './special.js';
 import { careCost, commit, crimeOdds, CRIMES, escapeStep, release, startEscape } from './crime.js';
 import { DO, INTERVIEW, offerBaby, offerDate, sys, COUNTRY_IDS } from './prompts.js';
 import { makePerson } from './people.js';
-import { enrol } from './school.js';
+import { tradeFee } from './school.js';
 
 const R = (text, e = {}) => ({ text, e });
 const NAMES = ['mother', 'father', 'parent', 'guardian'];
@@ -129,11 +130,15 @@ function school(s, add, a, adult) {
     const G = 'School';
     add(T, G, 'sch:study', 'Study hard', 'Better grades, less fun.', { days: 2, why: k.studied >= 3 ? 'You have studied everything there is' : '' }, () => { k.studied++; return R(pick(s, ['You revised until the words went wobbly.', 'You made a colour-coded timetable and then actually used it.', 'You read the chapter and the footnotes.']), { gr: int(s, 3, 7), w: 1, j: -2, g: 1 }); });
     add(T, G, 'sch:hang', 'Hang out with classmates', 'Lunch-table diplomacy.', {}, () => chance(s, .75) ? R('You did an impression of the head teacher. It was cruelly accurate.', { pop: int(s, 3, 7), j: 3 }) : R('You laughed at the wrong moment and it echoed.', { pop: -5, j: -3 }));
-    add(T, G, 'sch:teacher', k.stage === 'uni' || k.stage === 'grad' ? 'Visit a professor' : 'Chat to a teacher', 'They are people, it turns out.', {}, () => chance(s, .8) ? R('You asked a good question and got an extra hour of help.', { gr: 4, pop: -1 }) : R('You asked if this would be in the exam. A small silence fell.', { gr: -2 }));
-    add(T, G, 'sch:skip', 'Skip class', 'The park is right there.', {}, () => chance(s, .6) ? R('You fed ducks instead of learning about ducks.', { j: 6, gr: -4 }) : (k.stage !== 'uni' && k.stage !== 'grad' ? DO.family(s, -5) : 0, R('You were spotted by a teacher who was also skipping.', { j: -3, gr: -5 })));
+    add(T, G, 'sch:teacher', ['uni', 'grad', 'trade'].includes(k.stage) ? 'Visit a professor' : 'Chat to a teacher', 'They are people, it turns out.', {}, () => chance(s, .8) ? R('You asked a good question and got an extra hour of help.', { gr: 4, pop: -1 }) : R('You asked if this would be in the exam. A small silence fell.', { gr: -2 }));
+    add(T, G, 'sch:skip', 'Skip class', 'The park is right there.', {}, () => chance(s, .6) ? R('You fed ducks instead of learning about ducks.', { j: 6, gr: -4 }) : (!['uni', 'grad', 'trade'].includes(k.stage) ? DO.family(s, -5) : 0, R('You were spotted by a teacher who was also skipping.', { j: -3, gr: -5 })));
     if (['middle', 'high', 'uni'].includes(k.stage)) for (const [id, c] of Object.entries(CLUBS)) add(T, 'Clubs', 'club:' + id, k.club === id ? `Leave: ${c.name}` : `Join: ${c.name}`, k.club === id ? 'You are a member. Skills grow every year.' : 'One club at a time.', { days: k.club === id ? 0 : 1, why: k.club !== id && c.need && c.need(s) !== true ? c.need(s) : '' }, () => { if (k.club === id) { k.club = null; return R('You handed back the badge.'); } k.club = id; return R(`You joined: ${c.name}. There is a group chat already.`, { j: 3, pop: 1 }); });
     if (a >= 16) add(T, G, 'sch:drop', 'Drop out', 'Leave without finishing.', { days: 0 }, () => { s.hsGrades = s.hsGrades ?? k.grades; const st = k.stage; s.school = null; if (st === 'high') DO.family(s, -15); s.counts.dropouts = (s.counts.dropouts || 0) + 1; return R('You walked out with a bag of pens and no plan.', { j: 2 }); });
-  } else if (a >= 17) {
+    if (k.stage === 'uni' || k.stage === 'grad') for (const f of k.stage === 'grad' ? [GRAD_FIELD[k.prog]] : MAJOR_FIELDS[k.major] || ['Office']) {
+      const have = s.creds.includes('in_' + f);
+      add(T, 'Internships', 'intern:' + f, `Internship: ${f.toLowerCase()}`, have ? 'You have done this one.' : 'Three free days. Better odds and pay in this field for life.', { days: 3, why: have ? 'You have already done this' : s.asked5 === a ? 'One application a year' : '' }, () => { s.asked5 = a; sys(s, 'internship', { field: f, q: int(s, 0, 2) }); return { quiet: true }; });
+    }
+  } else if (a >= 16) {
     const G = 'Education';
     if (!s.edu.includes('hs')) add(T, G, 'edu:hs', 'Take the high school exam', 'A second chance at a diploma.', { days: 2, cost: 150 }, () => { if (chance(s, clamp(.25 + s.stats.wits / 130, .1, .95))) { s.edu.push('hs'); s.flags.lateDiploma = true; s.hsGrades = Math.max(s.hsGrades || 0, 50); return R('You passed. The certificate went on the fridge.', { j: 10, g: 4 }); } return R('You missed it by a few marks.', { j: -5, w: 2 }); });
     else {
@@ -143,7 +148,39 @@ function school(s, add, a, adult) {
         add(T, G, 'edu:' + id, `Apply for ${g.name}`, `${g.years} years.`, { days: 0, why }, () => { sys(s, 'fund', { prog: id }); return { quiet: true }; });
       }
     }
+    for (const c of Object.values(CREDS)) if (c.kind === 'trade' && !s.creds.includes(c.id)) add(T, 'Trade school', 'ts:' + c.id, c.name, `${c.years === 1 ? 'One year' : 'Two years'}, ${money(s, tradeFee(s, c.id))} a year. Opens: ${c.jobs.slice(0, 4).map((j) => JOB[j].ranks[Math.min(1, JOB[j].ranks.length - 1)].toLowerCase()).join(', ')}. You start one step up.`, { days: 0, why: s.special && s.special.type !== 'creator' ? 'Leave your current career first' : '' }, () => { sys(s, 'tradefund', { id: c.id }); return { quiet: true }; });
   }
+}
+
+const MAJOR_FIELDS = { biology: ['Health', 'Science'], chemistry: ['Science', 'Food'], physics: ['Science', 'Technology'], maths: ['Finance', 'Technology'], computing: ['Technology', 'Creative'], engineering: ['Technology', 'Trades'], economics: ['Finance', 'Sales'], psychology: ['Health', 'Community'], politics: ['Civil service', 'Community'], history: ['Education', 'Creative'], literature: ['Creative', 'Education'], art: ['Creative', 'Technology'], music: ['Creative', 'Education'], drama: ['Creative', 'Education'] };
+const GRAD_FIELD = { med: 'Health', law: 'Law', mba: 'Finance', phd: 'Science' };
+function courses(s, add, a) {
+  for (const c of Object.values(CREDS)) if (c.kind === 'online' && !s.creds.includes(c.id)) {
+    const on = s.course && s.course.id === c.id;
+    add('path', 'Evening and online courses', 'crs:' + c.id, on ? `Studying: ${c.name}` : c.name, `${c.years === 1 ? 'One year' : 'Two years'}, beside your job or school. Opens: ${c.jobs.slice(0, 3).map((j) => JOB[j].ranks[0].toLowerCase()).join(', ')}. No degree needed, but the pay starts lower.`, { cost: on ? 0 : c.cost, days: 2, why: on ? 'You are on this course now' : s.course ? 'One course at a time' : '' }, () => { s.course = { id: c.id, left: c.years }; return R('You signed up and watched the welcome video twice.', { w: 1, j: 1 }); });
+  }
+}
+// How likely a way in is to work, before you open your mouth. Used for the interview and shown on the button.
+export const wayBoost = (s, w) => ({ apprentice: .14, bottom: .16, service: .22, scheme: .1 }[w.kind] || 0) + clamp((s.hidden.grit - 50) / 500, -.08, .08);
+const WAY_TEXT = { apprentice: (w) => `Learn on the job for ${w.years} years, then qualify. No diploma needed.`, bottom: (w) => `No degree needed. ${w.years} years of proving yourself, then the real title.`, service: () => 'Your four years in uniform put you one step up.', scheme: () => 'For people with a record. Nobody will ask twice.', enlist: () => 'Four years in uniform open many other doors.', talent: (w) => `They will judge your ${w.skill}, not your papers.`, kin: () => 'They could put in a word.' };
+function ways(s, add, a) {
+  const k = s.job, x = s.special;
+  s.ways.forEach((w, i) => {
+    const j = JOB[w.job], who = w.who != null ? person(s, w.who) : null; if (w.kind === 'kin' && !(who && who.alive)) return;
+    const rank = w.kind === 'service' ? Math.min(1, j.ranks.length - 1) : 0, title = w.title || j.ranks[rank];
+    const odds = w.kind === 'kin' ? clamp(who.bond / 115, .1, .9) : w.kind === 'talent' ? clamp(.35 + (s.skills[w.skill] - 30) / 130, .2, .9) : w.kind === 'enlist' ? clamp(.45 + (s.stats.health - 50) / 110, .15, .92) : clamp(.7 + wayBoost(s, w), .1, .95);
+    const why = s.flags.fugitive ? 'You are wanted by the police' : k && k.id === w.job ? 'You already do this' : x && x.type !== 'creator' ? 'Leave your current career first' : w.done ? 'You already tried this year' : '';
+    const later = w.goal ? `, then about ${money(s, w.goal)}` : '';
+    add('path', 'Other ways in', 'way:' + i, `${WAY_NAME[w.kind]}: ${title}`, `${who ? `${who.first}, your ${relName(who)}, works there. ` : ''}${WAY_TEXT[w.kind](w)} ${money(s, w.pay)} a year${later}. Chance: about ${Math.round(odds * 100)}%.`, { why, route: { via: w.kind, field: j.field, odds: Math.round(odds * 100), pay: w.pay, start: title } }, () => {
+      w.done = true;
+      const c = { job: w.job, pay: w.pay, via: w.kind, rank, title: w.title || null, years: w.years || 0, goal: w.goal || 0 };
+      if (w.kind === 'talent') sys(s, 'tryout', { ...c, skill: w.skill });
+      else if (w.kind === 'enlist') sys(s, 'bootcamp', c);
+      else if (w.kind === 'kin') { if (!chance(s, odds)) return { text: `${who.first} said it would be "awkward", which it now is.`, e: { j: -3, rel: -4 }, c: { who: who.id } }; sys(s, 'favour', { ...c, who: who.id }); }
+      else sys(s, 'interview', { ...c, q: int(s, 0, INTERVIEW.length - 1), boost: wayBoost(s, w) });
+      return { quiet: true };
+    });
+  });
 }
 
 function work(s, add, a, adult) {
@@ -154,7 +191,8 @@ function work(s, add, a, adult) {
     add(T, G, 'job:slack', 'Take it easy', 'Long lunches.', {}, () => { k.effort = Math.max(-1, k.effort - 1); return R('You attended a meeting with yourself, on a bench.', { perf: -int(s, 5, 10), j: 5 }); });
     add(T, G, 'job:boss', 'Get on with the boss', 'Laugh at the joke about the printer.', {}, () => { if (chance(s, clamp(.4 + s.stats.charm / 200, .3, .9))) { k.boss = clamp(k.boss + 9); return R('You laughed at the printer joke. It was the right amount of laugh.', { perf: 3 }); } k.boss = clamp(k.boss - 5); return R('You called the boss "mum" in a meeting.', { j: -4 }); });
     add(T, G, 'job:raise', 'Ask for a raise', 'Know your worth. Say it calmly.', { why: s.asked2 === a ? 'You already asked this year' : k.years < 1 ? 'You only just started' : '' }, () => { s.asked2 = a; if (chance(s, clamp((k.perf - 35) / 95 + (k.boss - 50) / 200, .03, .8))) { const f = range(s, 1.04, 1.12); k.pay = Math.round(k.pay * f); return R(`Your pay is now ${money(s, k.pay)} a year.`, { j: 7 }); } return R('You were offered a "wellness mug" instead.', { j: -4 }); });
-    if (k.rank < JOB[k.id].ranks.length - 1) add(T, G, 'job:promo', 'Ask for a promotion', `Next: ${JOB[k.id].ranks[k.rank + 1]}.`, { why: s.asked3 === a ? 'You already asked this year' : k.inRank < 2 ? 'You need two years in your current role' : '' }, () => { s.asked3 = a; if (chance(s, clamp((k.perf - 45) / 80 + (k.boss - 50) / 200, .02, .75))) { promote(s); return R(`You are now: ${jobTitle(s)}.`); } return R('They said "not yet" in nine paragraphs.', { j: -5 }); });
+    if (k.train > 0) add(T, G, 'job:learn', 'Learn from the old hands', `${k.train} year${k.train === 1 ? '' : 's'} until you qualify as ${JOB[k.id].ranks[k.via === 'apprentice' ? Math.min(1, JOB[k.id].ranks.length - 1) : k.rank].toLowerCase()}.`, { why: k.effort >= 2 ? 'You have asked every question there is' : '' }, () => { k.effort++; return R('They showed you the trick that is not in the manual, and then the manual.', { perf: int(s, 4, 8), w: 1, j: 1 }); });
+    if (k.rank < JOB[k.id].ranks.length - 1) add(T, G, 'job:promo', 'Ask for a promotion', `Next: ${JOB[k.id].ranks[k.rank + 1]}.`, { why: k.train > 0 ? 'Finish your training first' : s.asked3 === a ? 'You already asked this year' : k.inRank < 2 ? 'You need two years in your current role' : '' }, () => { s.asked3 = a; if (chance(s, clamp((k.perf - 45) / 80 + (k.boss - 50) / 200, .02, .75))) { promote(s); return R(`You are now: ${jobTitle(s)}.`); } return R('They said "not yet" in nine paragraphs.', { j: -5 }); });
     add(T, G, 'job:quit', 'Resign', 'Walk out with dignity.', { days: 0 }, () => { log(s, `You resigned as ${jobTitle(s)}.`); s.job = null; return R('You handed in your notice and took the plant.', { j: 4 }); });
   }
   if (x) specials(s, add, x);
@@ -165,19 +203,21 @@ function work(s, add, a, adult) {
     if (adult) {
       if (!s.board.length) refreshBoard(s);
       s.board.forEach((b, i) => {
-        const j = JOB[b.id], miss = missing(s, j);
+        const j = JOB[b.id], miss = missing(s, j), t = terms(s, b.id, b.pay);
         const why = k && k.id === b.id ? 'You already do this' : s.flags.fugitive ? 'You are wanted by the police' : miss.length ? 'Needs ' + miss.join(', ') : x && x.type !== 'creator' ? 'Leave your current career first' : b.done ? 'You already applied' : '';
-        add(T, G, 'apply:' + i, j.ranks[0], `${j.field}. ${money(s, b.pay)} a year. Stress ${j.stress} of 5.`, { why }, () => {
+        add(T, G, 'apply:' + i, j.ranks[t.rank], `${j.field}. ${money(s, t.pay)} a year. Stress ${j.stress} of 5.${t.note && !miss.length ? ' ' + t.note : ''}`, { why, route: { via: t.via, field: j.field, pay: t.pay, start: j.ranks[t.rank] } }, () => {
           b.done = true;
           const need = j.req.w || (j.req.e ? 45 : 20);
-          if (!chance(s, clamp(.72 + (s.stats.wits - need) / 150 - s.record.length * .14 + s.workYears * .01, .12, .97))) return R('They did not reply. You practised your handwriting for nothing.', { j: -3 });
-          sys(s, 'interview', { job: b.id, pay: b.pay, q: int(s, 0, INTERVIEW.length - 1), boost: clamp((s.stats.wits - need) / 260, -.1, .2) });
+          if (!chance(s, clamp(.72 + t.odds + (s.stats.wits - need) / 150 - (t.via === 'inside' ? 0 : s.record.length * .14) + s.workYears * .01, .12, .97))) return R('They did not reply. You practised your handwriting for nothing.', { j: -3 });
+          sys(s, 'interview', { job: b.id, pay: t.pay, rank: t.rank, via: t.via, q: int(s, 0, INTERVIEW.length - 1), boost: clamp((s.stats.wits - need) / 260, -.1, .2) + t.odds / 2 });
           return { quiet: true };
         });
       });
       add(T, G, 'board', 'Look for other openings', 'A fresh list of jobs.', {}, () => { refreshBoard(s); return R('You went through the listings with a red pen.'); });
     }
   }
+  if (a >= 16 && !busy) ways(s, add, a);
+  if (a >= 16) courses(s, add, a);
   const G2 = 'Side money';
   if (!k && (!x || x.type === 'creator')) for (const p of PART_TIME) if (a >= p.min) {
     const on = s.partTime === p.id;
@@ -209,7 +249,7 @@ function specials(s, add, k) {
   if (k.type === 'actor') {
     add(T, G, 'act:class', 'Take an acting class', 'Be a tree. Be a better tree.', { cost: 400 }, () => R('You were a convincing tree.', { act: int(s, 4, 8) }));
     if (k.agent < 2) add(T, G, 'act:agent', k.agent ? 'Move to a top agent' : 'Find an agent', 'Better roles find you.', { cost: k.agent ? 9000 : 600, why: s.fame < (k.agent ? 40 : 6) ? `Needs ${k.agent ? 40 : 6} fame` : '' }, () => { k.agent++; return R('Your agent has two phones and calls you "superstar".', { j: 5 }); });
-    k.roles.forEach((r, i) => add(T, 'Auditions', 'aud:' + i, `${r.kind}: "${r.title}"`, `Pays ${money(s, r.pay)}. Your chance: ${Math.round(auditionOdds(s, r) * 100)}%.`, { days: 2 }, () => { k.roles.splice(i, 1); if (chance(s, auditionOdds(s, r))) { sys(s, 'role', { role: r }); return { quiet: true }; } return R('They said "thank you" in the voice that means "next".', { j: -4, act: 1 }); }));
+    k.roles.forEach((r, i) => add(T, 'Auditions', 'aud:' + i, `${r.kind}: "${r.title}"`, `Pays ${money(s, r.pay)}. Your chance: ${Math.round(auditionOdds(s, r) * 100)}%.`, { days: 2 }, () => { k.roles.splice(i, 1); sys(s, 'audition', { role: r }); return { quiet: true }; }));
     add(T, G, 'act:press', 'Go on a talk show', 'Bring one good anecdote.', { why: s.fame < 15 ? 'Needs 15 fame' : '' }, () => chance(s, .7) ? R('Your story about the llama went everywhere.', { fame: 3, j: 4 }) : R('You insulted a small country by accident.', { fame: 1, j: -6, k: -2 }));
     quit('You put the headshots in a drawer.');
   }
@@ -312,6 +352,11 @@ function prison(s, add) {
   add(T, G, 'in:friend', 'Make a friend', 'Everyone has a story.', { why: living(s, 'friend').length >= 8 ? 'You have enough friends' : '' }, () => { if (chance(s, .7)) { DO.newFriend(s); return R(`You and ${s.people[s.people.length - 1].first} play cards for biscuits.`, { j: 5 }); } return R('You sat at the wrong table. You will not do that again.', { h: -4, j: -4 }); });
   add(T, G, 'in:trouble', 'Cause trouble', 'It passes the time.', {}, () => { p.conduct = clamp(p.conduct - 15); return chance(s, .5) ? R('You started a food fight and became briefly beloved.', { j: 7 }) : R('You spent a week alone with your thoughts, who were not impressed.', { j: -6, h: -3 }); });
   if (!s.edu.includes('hs')) add(T, G, 'in:study', 'Study for a diploma', 'Takes about three sessions.', { days: 2 }, () => { p.studied++; if (p.studied >= 3) { s.edu.push('hs'); s.flags.lateDiploma = true; s.hsGrades = Math.max(55, s.hsGrades || 0); return R('You passed the exam in a room with bars on the windows. It counts just the same.', { j: 12, w: 4, g: 5 }); } return R('Algebra, with a pencil you had to give back.', { w: 2 }); });
+  for (const c of Object.values(CREDS)) if (c.kind === 'inside' && !s.creds.includes(c.id)) add(T, 'Learn a trade', 'in:learn:' + c.id, c.name, `Two sessions. Opens: ${c.jobs.slice(0, 3).map((j) => JOB[j].ranks[0].toLowerCase()).join(', ')}, record or not.`, { days: 2 }, () => {
+    const n = s.counts['learn_' + c.id] = (s.counts['learn_' + c.id] || 0) + 1; p.conduct = clamp(p.conduct + 4);
+    if (n < 2) return R('You did the first half. The teacher has seen worse, and said so warmly.', { g: 2, j: 2 });
+    s.creds.push(c.id); return R(`You earned it: ${c.name.toLowerCase()}. It says your name and nothing about the building.`, { j: 9, g: 5, w: 2 });
+  });
   add(T, 'Getting out', 'in:appeal', 'Appeal your conviction', 'A new lawyer and an old argument.', { cost: 5000, days: 2, why: p.served - p.appealed < 2 ? 'You must wait two years between appeals' : p.charge === 'escape from custody' ? 'There is little to argue about' : '' }, () => { p.appealed = p.served; if (chance(s, .2 + s.stats.wits / 700)) { release(s, 'Your conviction was overturned on appeal. You are free.'); s.record.pop(); s.counts.appeals = (s.counts.appeals || 0) + 1; return R('Three judges agreed with you. You are free.'); } return R('The appeal was turned down in a single paragraph.', { j: -6 }); });
   add(T, 'Getting out', 'in:parole', 'Ask for parole', `Conduct: ${Math.round(p.conduct)} of 100.`, { why: p.served < p.years / 2 ? 'You must serve half of your sentence first' : p.asked === p.served ? 'You already asked this year' : '' }, () => { p.asked = p.served; if (chance(s, clamp((p.conduct - 25) / 80, .02, .85))) { release(s, 'You were granted parole and walked out early.'); return R('The board said yes. Somebody handed you a bag with your old shoes in it.'); } return R('The board said not yet.', { j: -5 }); });
   add(T, 'Getting out', 'in:escape', 'Plan an escape', 'A dice game. If you are caught, your sentence grows.', { days: 2, why: s.tried === s.age ? 'The guards are watching you this year' : '' }, () => { s.tried = s.age; startEscape(s); return { quiet: true }; });

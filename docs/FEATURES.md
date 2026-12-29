@@ -27,11 +27,12 @@ No official help centre turned up in the search.
 | A life advances one year at a time | 1 | Yes | "Next year" adds a ring to your tree. A yearly budget of free days limits actions |
 | Core stats | 1 | Yes | Happiness, Health, Smarts, Looks; hidden karma, willpower and fitness |
 | Skills | 1 | Yes | Acting, music and sport, passed on in part to your children |
-| Random events with choices | 1 | Yes | 237 original events, 176 with decisions |
+| Random events with choices | 1 | Yes | 427 original events, 332 with decisions and 54 with a mini-game |
 | Grades, popularity, clubs, dropping out | 2 | Yes | Seven clubs, scholarships, loans, 14 majors, four graduate paths |
 | Cliques and fraternities | 2 | Partly | A few events only, no membership system |
 | Flirting with or seducing teachers | 2 | No | Left out on purpose |
-| Jobs, promotions, part-time work | 1 | Yes | 66 career ladders, interviews, raises, firing, pensions, gigs |
+| Jobs, promotions, part-time work | 1 | Yes | 170 career ladders in 21 fields, interviews, raises, firing, pensions, gigs |
+| Ways into work | general | Yes | Degree, trade school, apprenticeship, internship, online course, starting at the bottom, family, talent, being scouted, military service, prison certificate, own business. Each has its own odds, pay and starting step |
 | Special careers | 6 | Yes | Actor, musician, athlete, creator, politician, business owner |
 | Organised crime and street hustling as careers | 6 | No | |
 | Relationships and family | 1 | Yes | Everybody ages, works and dies. Dating, marriage, prenups, divorce, adoption, pets |
@@ -44,8 +45,9 @@ No official help centre turned up in the search.
 | Emigration, licences, wills | 1, 4 | Yes | 22 countries, three licences, a sole heir option |
 | Awards at death | 7 | Yes | 28 original epitaphs |
 | Continuing as a child | 4 | Yes | Estate tax, a family tree, up to 40 ancestors kept |
-| Challenges | 8 | Yes | 13 original dares, one per life |
-| Achievements | 1 | Yes | 45 original achievements |
+| Mini-games | general | Yes | Four kinds: timing, memory, tapping, reaction. The score moves the odds, and they can always be skipped. See MINIGAMES.md |
+| Challenges | 8 | Yes | 28 original dares with steps, one per life, and three short-term goals at a time that suit your age |
+| Achievements | 1 | Yes | 75 original achievements |
 | Royalty, military missions, leaderboards, paid packs, ads | general | No | The army is an ordinary career |
 
 "General" means common knowledge about the genre, not a source that was read.

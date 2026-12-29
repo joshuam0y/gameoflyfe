@@ -9,12 +9,23 @@ const TIER_PAY = [4000, 26000, 95000, 620000, 3600000];
 export const NICHES = ['Cooking disasters', 'Tiny woodworking', 'Honest reviews', 'Bird facts', 'Speed-cleaning', 'Retro gadgets', 'Long walks'];
 export const GENRES = ['Folk', 'Indie rock', 'Synth pop', 'Jazz', 'Hip-hop', 'Country', 'Opera'];
 export const INDUSTRIES = {
-  bakery: { name: 'Bakery', start: 25000, size: 1, margin: .5 },
+  bakery: { name: 'Bakery', start: 25000, size: 1, margin: .5, field: 'Food' },
   repair: { name: 'Bike repair shop', start: 18000, size: .8, margin: .55 },
   brew: { name: 'Ginger beer brewery', start: 60000, size: 2, margin: .45 },
   games: { name: 'Board game publisher', start: 45000, size: 2.2, margin: .5 },
-  apps: { name: 'App studio', start: 80000, size: 5, margin: .6 },
+  apps: { name: 'App studio', start: 80000, size: 5, margin: .6, field: 'Technology' },
   hotel: { name: 'Small hotel chain', start: 400000, size: 14, margin: .35 },
+  stall: { name: 'Market stall', start: 4000, size: .5, margin: .55 },
+  clean: { name: 'Cleaning company', start: 9000, size: .8, margin: .5, field: 'Service' },
+  truck: { name: 'Food truck', start: 32000, size: 1.1, margin: .5, field: 'Food' },
+  salon: { name: 'Hair salon', start: 30000, size: 1, margin: .52, field: 'Service' },
+  build: { name: 'Building firm', start: 55000, size: 2, margin: .45, field: 'Trades' },
+  garden: { name: 'Garden centre', start: 70000, size: 1.8, margin: .46, field: 'Outdoors' },
+  shop: { name: 'Bookshop with a cat', start: 38000, size: 1, margin: .45, field: 'Retail' },
+  gym: { name: 'Very friendly gym', start: 90000, size: 2.3, margin: .48, field: 'Sport' },
+  studio: { name: 'Film studio', start: 220000, size: 7, margin: .42, field: 'Creative' },
+  clinic: { name: 'Private clinic', start: 260000, size: 8, margin: .42, field: 'Health' },
+  haul: { name: 'Haulage company', start: 150000, size: 5, margin: .38, field: 'Logistics' },
 };
 const A = ['The Last', 'Midnight', 'Seven', 'A Quiet', 'The Paper', 'Bicycle', 'My Cousin\'s', 'Under the', 'Almost', 'The Glass'];
 const B = ['Orchard', 'Lighthouse', 'Accountants', 'Harbour', 'Tiger', 'Summer', 'Elevator', 'Verdict', 'Umbrella', 'Astronaut'];
@@ -41,7 +52,7 @@ export function startSpecial(s, type, opt) {
   if (type === 'business') {
     const ind = INDUSTRIES[opt];
     s.money -= ind.start;
-    Object.assign(k, { ind: opt, name: `${s.last} & ${pick(s, ['Co', 'Sons', 'Daughters', 'Friends', 'Nobody Else', 'Cat'])}`, cash: Math.round(ind.start * .6), staff: 2, quality: int(s, 35, 50), brand: 10, price: 'mid', value: ind.start, last: 0 });
+    Object.assign(k, { ind: opt, name: `${s.last} & ${pick(s, ['Co', 'Sons', 'Daughters', 'Friends', 'Nobody Else', 'Cat'])}`, cash: Math.round(ind.start * .6), staff: 2, quality: int(s, 35, 50) + (ind.field && s.fields.includes(ind.field) ? 12 : 0), brand: 10, price: 'mid', value: ind.start, last: 0 });
   }
   s.special = k;
   if (type !== 'creator') { s.job = null; }

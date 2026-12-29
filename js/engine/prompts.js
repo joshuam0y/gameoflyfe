@@ -1,14 +1,16 @@
 // System prompts: decisions the engine itself raises (offers, trials, weddings and so on).
 // Same shape as data events: { title, text(s,c), choices(s,c) } where a choice is
-// [label, outcomes, { cost, need }] and an outcome is [weight, text, effects].
+// [label, outcomes, { cost, need, mini }] and an outcome is [weight, text, effects].
+// `mini` on the prompt ({ type, level } or a function) names a mini-game; { mini: true } marks the choices it can be played for.
 import { COUNTRY, COUNTRIES } from '../data/countries.js';
 import { MAJORS, GRAD, JOB } from '../data/jobs.js';
 import { QUIZ } from '../data/assets.js';
+import { APPRENTICE, CREDS } from '../data/routes.js';
 import { chance, int, pick, range, sample } from './rng.js';
 import { cap, clamp, fx, living, log, money, partner, person, relName } from './util.js';
-import { enrol, fundingOptions, gradFee, studentLoan, uniFee } from './school.js';
-import { hire, jobTitle, pensionFor, retire } from './jobs.js';
-import { auditionOdds, campaignCost, OFFICE, TIERS, TIER_PAY, voteOdds, athleteLevel } from './special.js';
+import { enrol, fundingOptions, gradFee, studentLoan, tradeFee, uniFee } from './school.js';
+import { hire, jobTitle, missing, pensionFor, postTitle, promote, retire } from './jobs.js';
+import { auditionOdds, campaignCost, OFFICE, TIERS, TIER_PAY, voteOdds, athleteLevel, startSpecial } from './special.js';
 import { CRIMES, LAWYERS, careCost, jail, verdictOdds } from './crime.js';
 import { makePerson, firstName, jobOf } from './people.js';
 
@@ -49,6 +51,8 @@ export const SYS = {
     choices: (s) => {
       const out = [];
       if (s.hsGrades >= 45) out.push(['Apply to university', [[1, 'You filled in the forms and only cried once.', { do: 'pickMajor' }]]]);
+      out.push(ok('Learn a trade', 'You like it when things click, turn or hold up a roof.', { do: 'tradePick' }));
+      out.push(ok('Find an apprenticeship', 'The school has a noticeboard, and the noticeboard has a phone number.', { do: 'placements' }));
       out.push(ok('Look for work', 'You put on a shirt with a collar and opened the job listings.', { g: 3 }));
       out.push(ok('Take a year off', 'You learned three chords and how to do laundry.', { j: 8, mus: 3 }));
       return out;
@@ -75,12 +79,102 @@ export const SYS = {
     },
   },
   interview: {
-    title: 'Job interview',
-    text: (s, c) => `${JOB[c.job].ranks[0]}, ${money(s, c.pay)} a year. The interviewer asks: ${INTERVIEW[c.q][0]}`,
+    title: 'Job interview', mini: (s, c) => ({ type: 'timing', level: c.pay > 80000 ? 3 : c.pay > 40000 ? 2 : 1 }),
+    text: (s, c) => `${postTitle(c)}, ${money(s, c.pay)} a year${c.years ? `, then about ${money(s, c.goal)} once you qualify` : ''}. The interviewer asks: ${INTERVIEW[c.q][0]}`,
     choices: (s, c) => INTERVIEW[c.q][1].map(([label, stat, bonus]) => {
       const p = clamp(.5 + bonus / 40 + (s.stats[stat] - 50) / 180 + c.boost, .05, .95);
-      return [label, [[p * 100, `They offered you the job. You are now working as: ${JOB[c.job].ranks[0]}.`, { j: 7, do: 'hire', arg: c }], [100 - p * 100, pick({ rng: c.q * 7 + s.age }, ['They went with someone who had "more synergy".', 'They will keep your details on file, by which they mean a bin.', 'They chose the owner\'s nephew. He has a tie.']), { j: -4 }]]];
-    }),
+      return [label, [[p * 100, `They offered you the job. You are now working as: ${postTitle(c)}.`, { j: 7, do: 'hire', arg: c }], [100 - p * 100, pick({ rng: c.q * 7 + s.age }, ['They went with someone who had "more synergy".', 'They will keep your details on file, by which they mean a bin.', 'They chose the owner\'s nephew. He has a tie.']), { j: -4 }]]];
+    }).concat([(() => { const p = clamp(.55 + c.boost, .1, .9) * 100; return ['Pause, then answer at exactly the right moment', [[p, `The pause was perfect. You are now working as: ${postTitle(c)}.`, { j: 8, do: 'hire', arg: c }], [100 - p, 'The pause went on for so long that they turned off the lights.', { j: -4 }]], { mini: true }]; })()]),
+  },
+  // Other ways into work
+  tryout: {
+    title: 'Show, do not tell', mini: (s, c) => ({ type: c.skill === 'sport' ? 'tap' : c.skill === 'music' ? 'memory' : 'timing', level: 2 }),
+    text: (s, c) => `${postTitle(c)}, ${money(s, c.pay)} a year. Nobody has asked for a certificate. They have asked you to start.`,
+    choices: (s, c) => { const p = clamp(.35 + (s.skills[c.skill] - 30) / 130, .2, .9) * 100; return [
+      ['Give it everything', [[p, `There was a silence, and then a contract. You are now working as: ${postTitle(c)}.`, { j: 10, do: 'hire', arg: c }], [100 - p, 'You gave it everything. It turned out they had wanted about half.', { j: -5, g: 2 }]], { mini: true }],
+      ['Play it safe', [[p * .85, `Solid, tidy, hired. You are now working as: ${postTitle(c)}.`, { j: 7, do: 'hire', arg: c }], [100 - p * .85, 'They called it "very correct", which is not a compliment here.', { j: -4 }]]],
+      ok('Go home', 'You left before your name was called.', { j: -1 }),
+    ]; },
+  },
+  bootcamp: {
+    title: 'Basic training', mini: { type: 'tap', level: 2 },
+    text: (s, c) => `A sergeant with no indoor voice is pointing at a wall. You are meant to be on the other side of it. ${postTitle(c)}, ${money(s, c.pay)} a year.`,
+    choices: (s, c) => { const p = clamp(.45 + (s.stats.health - 50) / 110, .15, .92) * 100; return [
+      ['Attack the obstacle course', [[p, 'Over, under, through. The sergeant nearly smiled. You are in.', { j: 8, h: 3, fit: 8, do: 'hire', arg: c }], [100 - p, 'The wall won. The wall always trains.', { j: -5, h: -3 }]], { mini: true }],
+      ['Pace yourself', [[p * .92, 'You finished in the middle of the pack, where the sergeant could not see you. You are in.', { j: 5, fit: 5, do: 'hire', arg: c }], [100 - p * .92, 'You paced yourself into last place.', { j: -4 }]]],
+      ok('Go home', 'You returned the boots. They had already moulded to somebody else.', { j: -1 }),
+    ]; },
+  },
+  favour: {
+    title: 'A good word',
+    text: (s, c) => `${person(s, c.who).first} has spoken to the boss. There is a place for you: ${postTitle(c)}, ${money(s, c.pay)} a year.`,
+    choices: (s, c) => [
+      ok('Take the job', 'You are in. A few colleagues call you "the relative".', { rel: 4, j: 5, do: 'hire', arg: c }),
+      ['Ask to be interviewed like anybody else', [[70, 'You earned it, and everybody saw you earn it. They added a little to the pay.', { j: 8, k: 3, g: 3, do: 'hire', arg: { ...c, pay: Math.round(c.pay * 1.1) } }], [30, 'You were interviewed like anybody else, and turned down like anybody else.', { j: -5, rel: -3 }]]],
+      ok('Find your own way', 'You said thank you, and no thank you.', { g: 4 }),
+    ],
+  },
+  offer: {
+    title: 'An offer',
+    text: (s, c) => `They want you: ${postTitle(c)}, ${money(s, c.pay)} a year. No application, no form, just a handshake.`,
+    choices: (s, c) => [
+      ok('Shake on it', `You start on Monday as: ${postTitle(c)}.`, { j: 9, do: 'hire', arg: c }),
+      ['Ask for more money', [[clamp(35 + s.stats.charm / 2.5, 20, 85), 'They laughed, then paid it.', { j: 11, do: 'hire', arg: { ...c, pay: Math.round(c.pay * 1.18) } }], [45, 'They laughed, then left.', { j: -6 }]]],
+      ok('Turn it down', 'You kept the business card, for the story.', { j: 1 }),
+    ],
+  },
+  internship: {
+    title: 'The internship', mini: { type: 'memory', level: 1 },
+    text: (s, c) => `A summer place in ${c.field.toLowerCase()}. ${['The coffee order is for eleven people and three of them are lying about milk.', 'The filing system was designed by someone who has since fled.', 'Your supervisor has forgotten your name but remembers your shoes.'][c.q]}`,
+    choices: (s, c) => { const p = clamp(.5 + ((s.school ? s.school.grades : 50) - 45) / 110, .2, .9) * 100, win = { do: 'interned', arg: c.field }; return [
+      ['Remember every single detail', [[p, 'Not one mistake. They wrote you a letter of reference with adjectives in it.', { m: 1800, w: 2, j: 6, ...win }], [100 - p, 'You brought the director a hot chocolate with a straw. You were thanked for your time.', { j: -4 }]], { mini: true }],
+      ['Write it all down', [[p * .95, 'Your notebook is now the filing system.', { m: 1500, w: 3, j: 4, ...win }], [100 - p * .95, 'You were so busy writing that nobody saw you do anything.', { j: -3 }]]],
+      ok('Keep your summer', 'You lay on some grass and regret very little of it.', { j: 5 }),
+    ]; },
+  },
+  tradepick: {
+    title: 'Which trade?',
+    text: () => 'The prospectus smells of sawdust. Each course opens real jobs and starts you one step up.',
+    choices: (s, c) => c.opts.map((id) => ok(CREDS[id].name, `You ticked: ${CREDS[id].name.toLowerCase()}.`, { do: 'tradeFund', arg: id })).concat([ok('Change your mind', 'You put the prospectus under a wobbly table. Practical already.', {})]),
+  },
+  tradefund: {
+    title: 'Trade school',
+    text: (s, c) => `${CREDS[c.id].name}: ${CREDS[c.id].years === 1 ? 'one year' : CREDS[c.id].years + ' years'} at ${money(s, tradeFee(s, c.id))} a year.${s.job ? ' You would leave your job.' : ''}`,
+    choices: (s, c) => { const fee = tradeFee(s, c.id) * CREDS[c.id].years; return [
+      ['Pay in full', [[1, 'You paid, and were handed a pair of enormous gloves.', { j: 3, do: 'startTrade', arg: { id: c.id, how: 'cash' } }]], { cost: fee }],
+      ok('Take a small student loan', 'You signed for the loan with a carpenter\'s pencil.', { do: 'startTrade', arg: { id: c.id, how: 'loan' } }),
+      ok('Not now', 'You went home and took apart a toaster, to keep the dream alive.', {}),
+    ]; },
+  },
+  placement: {
+    title: 'The noticeboard',
+    text: () => 'Three employers will take a school leaver with no experience and train them properly. The pay is small until you qualify.',
+    choices: (s, c) => c.opts.map((o) => ok(`${JOB[o.job].ranks[Math.min(1, JOB[o.job].ranks.length - 1)]}: ${money(s, o.pay)}, later ${money(s, o.goal)}`, `You start on Monday as: ${postTitle(o)}.`, { j: 6, do: 'hire', arg: o })).concat([ok('None of these', 'You took a photo of the noticeboard and never looked at it again.', {})]),
+  },
+  roadtest: {
+    title: 'The practical test', mini: (s, c) => c.lic === 'pilot' ? { type: 'memory', level: 3 } : { type: 'timing', level: 2 },
+    text: (s, c) => c.lic === 'pilot' ? 'The examiner reads out eleven checks in one breath and nods at the switches.' : 'You passed the questions. Now the examiner points at a gap between two very expensive cars. "In there, please."',
+    choices: (s, c) => { const p = clamp((c.lic === 'pilot' ? .72 : .78) + (s.stats.wits - 50) / 300, .4, .95) * 100, win = { j: 7, do: 'licence', arg: c.lic }, lose = { j: -5, do: 'failedTest', arg: c.licName }; return [
+      [c.lic === 'pilot' ? 'Do the checks from memory' : 'Reverse in, in one go', [[p, 'Perfect. The examiner checked twice and wrote "hm!".', win], [100 - p, 'There was a small noise. It was an expensive small noise.', lose]], { mini: true }],
+      ['Take it slowly and carefully', [[p, 'It took four minutes, but nobody could fault it. You passed.', win], [100 - p, 'You ran out of time, and then out of road.', lose]]],
+    ]; },
+  },
+  getaway: {
+    title: 'It went wrong', mini: { type: 'reaction', level: 2 },
+    text: () => 'A torch, a shout, and a firm hand reaching for your shoulder.',
+    choices: (s, c) => { const p = clamp(.16 + (s.stats.health - 50) / 250 + (s.hidden.fit - 50) / 300, .05, .4) * 100, caught = { do: 'arrest', arg: c.crime }; return [
+      ['Run the moment they blink', [[p, 'You ran until your lungs wrote a complaint. Nobody followed. You came away with nothing except your freedom.', { j: 2, h: -2, count: 'getaways' }], [100 - p, 'You ran directly into a second officer, who said "oof".', { h: -3, ...caught }]], { mini: true }],
+      ok('Put your hands up', 'You went quietly. The officer said it made a nice change.', { k: 2, ...caught }),
+    ]; },
+  },
+  audition: {
+    title: 'Audition', mini: (s, c) => ({ type: 'memory', level: Math.min(3, 1 + Math.floor(c.role.size / 2)) }),
+    text: (s, c) => `${c.role.kind}: "${c.role.title}". Three people sit behind a table with one shared sandwich. "Whenever you are ready."`,
+    choices: (s, c) => { const p = auditionOdds(s, c.role) * 100, win = { do: 'gotRole', arg: c.role }; return [
+      ['Do the whole speech from memory', [[p, 'The sandwich was put down. The part is yours.', { j: 7, act: 1, ...win }], [100 - p, 'You forgot a line and replaced it with a shopping list. They said "thank you" in the voice that means "next".', { j: -4, act: 1 }]], { mini: true }],
+      ['Read it from the page', [[p, 'You held the page like you did not need it. The part is yours.', { j: 5, ...win }], [100 - p, 'They said "thank you" in the voice that means "next".', { j: -4, act: 1 }]]],
+      ok('Leave quietly', 'You bowed, for some reason, and left.', { j: -1 }),
+    ]; },
   },
   retire: {
     title: 'Time to stop?',
@@ -171,10 +265,10 @@ export const SYS = {
     ],
   },
   wanted: {
-    title: 'A knock at the door',
+    title: 'A knock at the door', mini: { type: 'reaction', level: 2 },
     text: () => 'Two police officers are outside, comparing you with a photograph.',
     choices: () => [
-      ['Climb out of the window', [[45, 'You reached the next town with one shoe.', { j: -4, h: -3 }], [55, 'The third officer was waiting under the window.', { do: 'recapture', arg: 3 }]]],
+      ['Climb out of the window', [[45, 'You reached the next town with one shoe.', { j: -4, h: -3 }], [55, 'The third officer was waiting under the window.', { do: 'recapture', arg: 3 }]], { mini: true }],
       ['Act confused in an accent', [[(s) => s.stats.charm / 2, 'They apologised for disturbing you, and you nearly apologised back.', { j: 5 }], [60, 'It was not a good accent.', { do: 'recapture', arg: 2 }]]],
       ok('Give yourself up', 'You held out your wrists. In a way it was a relief.', { k: 8, do: 'recapture', arg: 1 }),
     ],
@@ -218,13 +312,13 @@ export const SYS = {
     }).concat([ok('Stay home', 'You unpacked the van.', {})]),
   },
   bigmatch: {
-    title: 'The match that matters',
+    title: 'The match that matters', mini: (s) => ({ type: 'timing', level: Math.min(3, 1 + Math.floor(s.special.tier / 2)) }),
     text: (s) => `${TIERS[s.special.tier]}. Ten minutes left in the decider, the scores are level, and the chance falls to you.`,
     choices: (s) => {
       const l = athleteLevel(s) - s.special.tier * 13;
       const w = (b) => clamp(35 + l * .8 + b, 5, 92);
       return [
-        ['Go for glory', [[w(-10), 'It worked. You were carried off by people you had never met.', { j: 12, fame: 3, do: 'season', arg: 16 }], [100 - w(-10), 'It ended up in the car park.', { j: -8, do: 'season', arg: -10 }]]],
+        ['Go for glory', [[w(-10), 'It worked. You were carried off by people you had never met.', { j: 12, fame: 3, do: 'season', arg: 16 }], [100 - w(-10), 'It ended up in the car park.', { j: -8, do: 'season', arg: -10 }]], { mini: true }],
         ['Set up a teammate', [[w(14), 'The perfect pass. Your teammate scored and remembered to point at you.', { j: 7, fame: 1, do: 'season', arg: 9 }], [100 - w(14), 'Your teammate was tying a shoe.', { j: -5, do: 'season', arg: -6 }]]],
         ['Play through the pain', [[w(4), 'You won it on one good leg.', { j: 9, h: -6, fame: 2, do: 'season', arg: 12 }], [100 - w(4), 'Something in your knee said no.', { j: -10, h: -10, do: 'injury' }]]],
       ];
@@ -337,7 +431,29 @@ export const DO = {
     if (s.job) { log(s, `You left your job as ${jobTitle(s)} to study.`); s.job = null; }
     s.retired = false;
   },
-  hire(s, c) { hire(s, c.job, c.pay); },
+  hire(s, c) { hire(s, c.job, c.pay, c.rank || 0, c); },
+  interned(s, f) { const id = 'in_' + f; if (CREDS[id] && !s.creds.includes(id)) s.creds.push(id); s.counts.interns = (s.counts.interns || 0) + 1; log(s, `You finished an internship in ${f.toLowerCase()}. It will open doors.`, 1); },
+  tradePick(s) { sys(s, 'tradepick', { opts: sample(s, Object.values(CREDS).filter((c) => c.kind === 'trade' && !s.creds.includes(c.id)).map((c) => c.id), 5) }, true); },
+  tradeFund(s, id) { sys(s, 'tradefund', { id }, true); },
+  startTrade(s, a) {
+    if (a.how === 'loan') studentLoan(s, tradeFee(s, a.id) * CREDS[a.id].years);
+    if (s.job) { log(s, `You left your job as ${jobTitle(s)} to learn a trade.`); s.job = null; }
+    enrol(s, 'trade', { trade: a.id, funding: a.how }); s.retired = false;
+  },
+  placements(s) {
+    const near = (id, f) => Math.round(JOB[id].pay * f * range(s, .94, 1.08) / 100) * 100;
+    const opts = sample(s, APPRENTICE.filter((id) => !missing(s, JOB[id], ['school']).length), 3).map((job) => ({ job, pay: near(job, .6), goal: near(job, 1.1), years: 2, via: 'apprentice', rank: 0 }));
+    if (opts.length) sys(s, 'placement', { opts }, true);
+  },
+  // Somebody noticed you. arg: { job, rank, mul }.
+  scouted(s, a) { const j = JOB[a.job], rank = Math.min(a.rank || 0, j.ranks.length - 1); sys(s, 'offer', { job: a.job, rank, via: 'scout', pay: Math.round(j.pay * (a.mul || 1.05) * (1 + rank * .3) / 100) * 100 }, true); },
+  goPro(s, sport) { if (s.special && s.special.type !== 'creator') return; s.school = null; startSpecial(s, 'athlete', sport); s.flags.via_scout = true; log(s, `You signed your first professional contract: ${sport.toLowerCase()}.`, 1); },
+  licence(s, id) { s.licences[id] = true; log(s, `You passed your ${{ car: 'driving', pilot: "pilot's licence", boat: 'boat licence' }[id]} test.`, 1); },
+  failedTest(s, name) { log(s, `You failed your ${name} test.`, -1); },
+  gotRole(s, role) { sys(s, 'role', { role }, true); },
+  breakout(s) { s.escape = null; s.prison = null; s.flags.fugitive = true; s.counts.escapes = (s.counts.escapes || 0) + 1; log(s, 'You escaped from prison. You are now a fugitive.', 1); },
+  addYears(s, n) { if (s.prison) { s.prison.years += n; s.prison.conduct = clamp(s.prison.conduct - 20); log(s, `${n === 1 ? 'A year was' : n + ' years were'} added to your sentence.`, -1); } },
+  promoteNow(s) { const k = s.job; if (k && !k.train && k.rank < JOB[k.id].ranks.length - 1) promote(s); else if (k) DO.raise(s, 1.1); },
   retire,
   couple(s, c) {
     if (partner(s)) return;
@@ -415,6 +531,7 @@ export const DO = {
   subs(s, f) { if (s.special && s.special.type === 'creator') s.special.subs = Math.round(s.special.subs * f); },
   exam(s, c) {
     if (c.n < 3) { sys(s, 'exam', { ...c, n: c.n + 1 }, true); return; }
+    if (c.right >= 2 && c.lic !== 'boat') { sys(s, 'roadtest', { lic: c.lic, licName: c.licName }, true); return; }
     if (c.right >= 2) { s.licences[c.lic] = true; log(s, `You passed your ${c.licName} test.`, 1); fx(s, { j: 7 }); } else { log(s, `You failed your ${c.licName} test.`, -1); fx(s, { j: -5 }); }
   },
   bet(s, d) {
