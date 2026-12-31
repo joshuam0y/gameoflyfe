@@ -35,7 +35,8 @@ export function home(app) {
   return shell('home', h('div', { class: 'hometop' },
     h('header', { class: 'hero' }, rings([62, 70, 78, 80, 74, 60, 52, 40, 30, 38, 50, 58, 66, 76, 82, 79, 70, 61, 55, 64, 72, 80], 'A cross-section of a tree'), h('div', {}, h('h1', {}, TITLE), h('p', {}, 'One life, a year at a time.'))),
     btn('New life', () => app.quick(), 'gold huge'), btn('Choose who you are', () => app.go('create'), 'big')),
-    slots.length ? [h('h2', {}, 'Your lives'), h('ul', { class: 'slots' }, slots)] : h('p', { class: 'hint mid' }, 'Tap New life and somebody is born. No typing needed.'),
+    [slots.length ? [h('h2', {}, 'Your lives'), h('ul', { class: 'slots' }, slots)] : h('p', { class: 'hint mid' }, 'Tap New life and somebody is born. No typing needed.'),
+      h('p', { class: 'hint mid' }, 'Made by ', h('a', { href: '../' }, 'Joshua Moy'))],
     h('nav', { class: 'homenav', 'aria-label': 'More' }, btn('Collection', () => app.go('collection'), 'small'), btn('Settings', () => app.go('settings'), 'small'), btn('How to play', () => app.help(), 'small')));
 }
 
